@@ -1,0 +1,179 @@
+@import "tailwindcss";
+
+:root {
+  --background: #08111f;
+  --background-elevated: #0e1b31;
+  --foreground: #eef5ff;
+  --muted: #9eb0c9;
+  --card: rgba(10, 22, 40, 0.8);
+  --border: rgba(142, 175, 214, 0.18);
+  --accent: #61e7c8;
+  --accent-strong: #1fc4a0;
+  --accent-warm: #ffb36a;
+  --danger: #ff7c7c;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: "Avenir Next", "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", "SFMono-Regular", monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  background-image:
+    radial-gradient(circle at 15% 20%, rgba(97, 231, 200, 0.14), transparent 24%),
+    radial-gradient(circle at 85% 12%, rgba(255, 179, 106, 0.12), transparent 22%),
+    linear-gradient(180deg, #08111f 0%, #0b1425 36%, #07101d 100%);
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+::selection {
+  background: rgba(97, 231, 200, 0.24);
+}
+
+.glass-panel {
+  background: linear-gradient(180deg, rgba(14, 27, 49, 0.9), rgba(8, 17, 31, 0.78));
+  border: 1px solid var(--border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 24px 80px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(14px);
+}
+
+.mesh-outline {
+  position: relative;
+}
+
+.mesh-outline::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(135deg, rgba(97, 231, 200, 0.35), rgba(255, 179, 106, 0.25), rgba(255, 255, 255, 0.08));
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.markdown-body h1 {
+  @apply mb-5 border-b pb-5 text-4xl font-semibold;
+  border-color: rgba(142, 175, 214, 0.2);
+}
+
+.markdown-body h2 {
+  @apply mt-10 mb-4 border-b pb-3 text-2xl font-semibold;
+  border-color: rgba(142, 175, 214, 0.2);
+}
+
+.markdown-body h3 {
+  @apply mt-8 mb-3 text-xl font-semibold;
+}
+
+.markdown-body p {
+  @apply mb-4 leading-7;
+  color: #d6e1f3;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  @apply mb-4 pl-5;
+  color: #d6e1f3;
+}
+
+.markdown-body li {
+  @apply mb-2;
+}
+
+.markdown-body pre {
+  @apply mb-5 overflow-x-auto rounded-2xl p-4;
+  background: rgba(5, 12, 23, 0.92);
+  border: 1px solid rgba(142, 175, 214, 0.18);
+}
+
+.markdown-body code {
+  @apply rounded px-1.5 py-0.5 text-sm;
+  background: rgba(97, 231, 200, 0.08);
+  color: #98ffe7;
+}
+
+.markdown-body pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.markdown-body table {
+  @apply mb-6 w-full border-collapse overflow-hidden rounded-xl;
+}
+
+.markdown-body th,
+.markdown-body td {
+  @apply px-4 py-3 text-left text-sm;
+  border: 1px solid rgba(142, 175, 214, 0.16);
+}
+
+.markdown-body th {
+  background: rgba(15, 29, 51, 0.95);
+}
+
+.markdown-body td {
+  color: #d6e1f3;
+}
+
+.markdown-body a {
+  color: #61e7c8;
+}
+
+.markdown-body hr {
+  @apply my-8;
+  border-color: rgba(142, 175, 214, 0.2);
+}
+
+@keyframes drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -12px, 0) scale(1.02);
+  }
+}
+
+@keyframes pulse-glow {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.06);
+  }
+}
+
+.animate-drift {
+  animation: drift 8s ease-in-out infinite;
+}
+
+.animate-pulse-glow {
+  animation: pulse-glow 5s ease-in-out infinite;
+}
