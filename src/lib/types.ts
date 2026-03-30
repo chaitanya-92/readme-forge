@@ -7,10 +7,18 @@ export type ReadmeSectionId =
   | "structure"
   | "contributing";
 
+export type GenerateMode = "generate" | "improve";
+
 export interface RepoLanguage {
   name: string;
   bytes: number;
   percent: number;
+}
+
+export interface RepoFileSignal {
+  path: string;
+  label: string;
+  snippet?: string | null;
 }
 
 export interface RepoContext {
@@ -37,9 +45,11 @@ export interface RepoContext {
   installCommand: string;
   devCommand: string;
   testCommand?: string | null;
+  scripts: Record<string, string>;
   frameworks: string[];
   deploymentHints: string[];
   featureHints: string[];
+  repoSignals: RepoFileSignal[];
 }
 
 export interface ReadmeSection {
@@ -49,9 +59,40 @@ export interface ReadmeSection {
   summary: string;
 }
 
+export interface ReadmeScoreItem {
+  id: string;
+  label: string;
+  score: number;
+  summary: string;
+}
+
+export interface ReadmeSuggestion {
+  title: string;
+  detail: string;
+  priority: "high" | "medium" | "low";
+}
+
+export interface ReadmeScore {
+  overall: number;
+  items: ReadmeScoreItem[];
+  suggestions: ReadmeSuggestion[];
+}
+
 export interface GenerateReadmeResponse {
   context: RepoContext;
   sections: ReadmeSection[];
   markdown: string;
   provider: "deterministic" | "gemini";
+  mode: GenerateMode;
+  score: {
+    before: ReadmeScore | null;
+    after: ReadmeScore;
+  };
+}
+
+export interface PullRequestPayload {
+  repoUrl: string;
+  markdown: string;
+  title?: string;
+  body?: string;
 }

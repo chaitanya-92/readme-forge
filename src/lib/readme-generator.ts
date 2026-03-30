@@ -1,4 +1,11 @@
-import { GenerateReadmeResponse, ReadmeSection, ReadmeSectionId, RepoContext } from "@/lib/types";
+import {
+  GenerateMode,
+  GenerateReadmeResponse,
+  ReadmeSection,
+  ReadmeSectionId,
+  RepoContext,
+} from "@/lib/types";
+import { scoreReadme } from "@/lib/readme-score";
 
 const SECTION_TITLES: Record<ReadmeSectionId, string> = {
   overview: "Overview",
@@ -39,6 +46,19 @@ ${context.fullName} is structured around a ${
 - **Stars / Forks:** ${context.stars} / ${context.forks}
 - **Homepage:** ${context.homepage || "Not configured"}
 `;
+}
+
+function extractExistingIntro(markdown?: string | null) {
+  if (!markdown) {
+    return null;
+  }
+
+  const intro = markdown
+    .split("\n## ")
+    .at(0)
+    ?.trim();
+
+  return intro && intro.length > 30 ? intro : null;
 }
 
 function buildFeatures(context: RepoContext) {
@@ -182,6 +202,36 @@ ${context.license && context.license !== "NOASSERTION"
 `;
 }
 
+function buildImprovedMarkdown(context: RepoContext, sections: ReadmeSection[]) {
+  const existingIntro = extractExistingIntro(context.existingReadme);
+  const generated = combineSections(sections);
+
+  if (!existingIntro) {
+    return generated;
+  }
+
+  const bodyWithoutTitle = generated.split("\n\n").slice(1).join("\n\n");
+  return `${existingIntro}\n\n${bodyWithoutTitle}`;
+}
+
+function buildImprovedSections(context: RepoContext) {
+  const sections = buildDeterministicSections(context);
+  const existingIntro = extractExistingIntro(context.existingReadme);
+
+  if (!existingIntro) {
+    return sections;
+  }
+
+  return sections.map((section) =>
+    section.id === "overview"
+      ? {
+          ...section,
+          markdown: `${existingIntro}\n\n## Snapshot\n\n- **Repository:** ${context.fullName}\n- **Default branch:** \`${context.defaultBranch}\`\n- **Primary languages:** ${context.languages.slice(0, 3).map((language) => language.name).join(", ") || "Not detected"}\n- **Stars / Forks:** ${context.stars} / ${context.forks}\n- **Homepage:** ${context.homepage || "Not configured"}`,
+        }
+      : section,
+  );
+}
+
 function buildDeterministicSections(context: RepoContext): ReadmeSection[] {
   return [
     {
@@ -233,7 +283,11 @@ function combineSections(sections: ReadmeSection[]) {
   return sections.map((section) => section.markdown.trim()).join("\n\n");
 }
 
-async function generateWithGemini(context: RepoContext, sectionId?: ReadmeSectionId) {
+async function generateWithGemini(
+  context: RepoContext,
+  sectionId?: ReadmeSectionId,
+  mode: GenerateMode = "generate",
+) {
   if (!process.env.GEMINI_API_KEY) {
     return null;
   }
@@ -241,7 +295,11 @@ async function generateWithGemini(context: RepoContext, sectionId?: ReadmeSectio
   const prompt = [
     "Generate concise, production-ready README markdown.",
     "Use repository context, avoid hallucinating APIs or commands, and keep the tone practical.",
+    mode === "improve"
+      ? "Improve the existing README while preserving its intent and sharpening structure."
+      : "Create a new README draft from the repo context.",
     sectionId ? `Return only the ${SECTION_TITLES[sectionId]} section.` : "Return a complete README split into clear sections.",
+    context.existingReadme ? `Existing README:\n${context.existingReadme}` : "No existing README content was found.",
     `Repository context: ${JSON.stringify(context)}`,
   ].join("\n");
 
@@ -278,25 +336,36 @@ async function generateWithGemini(context: RepoContext, sectionId?: ReadmeSectio
   return data.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("").trim() || null;
 }
 
-export async function generateReadme(context: RepoContext): Promise<GenerateReadmeResponse> {
-  const deterministicSections = buildDeterministicSections(context);
-  const aiMarkdown = await generateWithGemini(context);
-
-  if (!aiMarkdown) {
-    return {
-      context,
-      sections: deterministicSections,
-      markdown: combineSections(deterministicSections),
-      provider: "deterministic",
-    };
-  }
-
+function assembleResponse(
+  context: RepoContext,
+  sections: ReadmeSection[],
+  markdown: string,
+  provider: GenerateReadmeResponse["provider"],
+  mode: GenerateMode,
+): GenerateReadmeResponse {
   return {
     context,
-    sections: deterministicSections,
-    markdown: aiMarkdown,
-    provider: "gemini",
+    sections,
+    markdown,
+    provider,
+    mode,
+    score: {
+      before: mode === "improve" ? scoreReadme(context.existingReadme ?? null) : null,
+      after: scoreReadme(markdown),
+    },
   };
+}
+
+export async function generateReadme(
+  context: RepoContext,
+  mode: GenerateMode = "generate",
+): Promise<GenerateReadmeResponse> {
+  const sections =
+    mode === "improve" ? buildImprovedSections(context) : buildDeterministicSections(context);
+  const markdown =
+    mode === "improve" ? buildImprovedMarkdown(context, sections) : combineSections(sections);
+
+  return assembleResponse(context, sections, markdown, "deterministic", mode);
 }
 
 export async function regenerateSection(context: RepoContext, sectionId: ReadmeSectionId) {
@@ -306,7 +375,7 @@ export async function regenerateSection(context: RepoContext, sectionId: ReadmeS
     throw new Error("Unknown section requested.");
   }
 
-  const aiMarkdown = await generateWithGemini(context, sectionId);
+  const aiMarkdown = await generateWithGemini(context, sectionId, "improve");
 
   return {
     ...deterministicSection,

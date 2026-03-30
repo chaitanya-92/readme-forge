@@ -7,9 +7,10 @@ Readme Forge is a `Next.js` README generator that turns a public GitHub reposito
 1. Paste a public GitHub repository URL
 2. Fetch repo metadata, languages, file tree, and key package/config files
 3. Build structured repo context on the backend
-4. Generate README sections
-5. Let the user edit or regenerate weak sections
-6. Copy or download the final markdown
+4. Generate or improve README sections
+5. Score the README and surface weak areas with suggestions
+6. Let the user edit or regenerate weak sections
+7. Copy, download, or open a PR with the generated README
 
 ## Stack
 
@@ -19,6 +20,15 @@ Readme Forge is a `Next.js` README generator that turns a public GitHub reposito
 - shadcn-style UI components
 - GitHub REST API
 - Optional Gemini integration via `GEMINI_API_KEY`
+
+## Core Features
+
+- Fresh README generation from a public GitHub repo
+- `Fix my existing README` mode using the current repo README as the baseline
+- README scoring with section-by-section quality breakdown
+- Suggestions for weak sections
+- Repo-aware parsing from real files such as `package.json`, `Dockerfile`, `tsconfig.json`, `vercel.json`, and more
+- PR export mode that can commit `README.md` to a new branch and open a pull request
 
 ## Local Development
 
@@ -50,19 +60,22 @@ GITHUB_TOKEN=
 GEMINI_API_KEY=
 ```
 
-- `GITHUB_TOKEN`: optional, helps with GitHub API rate limits
+- `GITHUB_TOKEN`: optional for rate limits, required for opening PRs to repositories the token can access
 - `GEMINI_API_KEY`: optional, enables Gemini-backed generation instead of deterministic fallback output
 
 ## API Routes
 
 - `POST /api/generate`
-  - accepts a repo URL
-  - returns parsed repo context and generated sections
+  - accepts a repo URL and mode
+  - returns parsed repo context, README sections, and score data
 - `POST /api/regenerate`
   - accepts a repo URL and section id
   - regenerates only one README section
+- `POST /api/pull-request`
+  - accepts a repo URL and markdown
+  - creates a branch, updates `README.md`, and opens a pull request
 
 ## Notes
 
-- The current UI is inspired by the reference project `FluxHarsh/Readme.AI-`, but rebuilt in `Next.js` with a different visual system.
-- GitHub PR creation is not wired yet. The current export path is copy or download.
+- The current UI has been rebuilt around a lighter editorial theme and a faster editing flow.
+- PR creation depends on the configured `GITHUB_TOKEN` having access to the target repository.

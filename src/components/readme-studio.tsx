@@ -1,27 +1,22 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { startTransition, useDeferredValue, useMemo, useState, useTransition } from "react";
 import ReactMarkdown from "react-markdown";
-import { motion } from "motion/react";
-import {
-  ArrowRight,
-  Braces,
-  Copy,
-  Download,
-  FileCode2,
-  GitBranch,
-  LoaderCircle,
-  RefreshCcw,
-  Sparkles,
-  WandSparkles,
-} from "lucide-react";
+import { ArrowUpRight, Copy, Download, LoaderCircle, RefreshCcw, Sparkles } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import type { GenerateReadmeResponse, ReadmeSection, ReadmeSectionId, RepoContext } from "@/lib/types";
+import type {
+  GenerateMode,
+  GenerateReadmeResponse,
+  PullRequestPayload,
+  ReadmeSection,
+  ReadmeSectionId,
+  RepoContext,
+} from "@/lib/types";
 
 const EXAMPLES = [
   "https://github.com/vercel/next.js",
@@ -29,63 +24,82 @@ const EXAMPLES = [
   "https://github.com/facebook/react",
 ];
 
-const PIPELINE = [
-  "Paste a public repository URL",
-  "Fetch the repo tree, metadata, and key package files",
-  "Build a structured context from code and configuration",
-  "Generate README sections with deterministic logic or Gemini",
-  "Edit or regenerate weak sections only",
-  "Copy or download the final markdown instantly",
+const FEATURE_PILLARS = [
+  "Fix my existing README",
+  "Open a PR to my repo",
+  "README score + suggestions",
+  "Repo-aware parsing from real config files",
 ];
 
 const DEFAULT_MARKDOWN = `# Readme Forge
 
-Generate structured README files from public GitHub repositories without starting from a blank page.
+Readme Forge turns a public GitHub repository into a structured README draft.
 
-## What It Produces
+## What it does
 
-- A clean project overview
-- Setup and usage instructions
-- Tech stack notes inferred from the codebase
-- Editable sections you can refine before exporting
+- Generates a fresh README from repo context
+- Improves an existing README when one already exists
+- Scores the document and highlights weak sections
+- Prepares markdown for copy, download, or pull request export
 `;
 
 function joinMarkdown(sections: ReadmeSection[]) {
   return sections.map((section) => section.markdown.trim()).join("\n\n");
 }
 
+function formatNumber(value: number) {
+  return new Intl.NumberFormat("en", { notation: "compact" }).format(value);
+}
+
+function scoreTone(score: number) {
+  if (score >= 80) return "Strong";
+  if (score >= 60) return "Usable";
+  return "Weak";
+}
+
 export function ReadmeStudio() {
   const [repoUrl, setRepoUrl] = useState("");
+  const [mode, setMode] = useState<GenerateMode>("generate");
   const [error, setError] = useState("");
   const [provider, setProvider] = useState<GenerateReadmeResponse["provider"]>("deterministic");
   const [context, setContext] = useState<RepoContext | null>(null);
   const [sections, setSections] = useState<ReadmeSection[]>([]);
+  const [activeSectionId, setActiveSectionId] = useState<ReadmeSectionId | null>(null);
+  const [score, setScore] = useState<GenerateReadmeResponse["score"] | null>(null);
   const [isGenerating, startGenerating] = useTransition();
   const [regeneratingId, setRegeneratingId] = useState<ReadmeSectionId | null>(null);
+  const [isOpeningPr, setIsOpeningPr] = useState(false);
+  const [pullRequestUrl, setPullRequestUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const markdown = useMemo(
     () => (sections.length ? joinMarkdown(sections) : DEFAULT_MARKDOWN),
     [sections],
   );
+  const deferredMarkdown = useDeferredValue(markdown);
+  const activeSection =
+    sections.find((section) => section.id === activeSectionId) ?? sections[0] ?? null;
 
   function updateSection(sectionId: ReadmeSectionId, markdownValue: string) {
-    setSections((currentSections) =>
-      currentSections.map((section) =>
-        section.id === sectionId ? { ...section, markdown: markdownValue } : section,
-      ),
-    );
+    startTransition(() => {
+      setSections((currentSections) =>
+        currentSections.map((section) =>
+          section.id === sectionId ? { ...section, markdown: markdownValue } : section,
+        ),
+      );
+    });
   }
 
   function handleGenerate() {
     setError("");
+    setPullRequestUrl(null);
 
     startGenerating(async () => {
       try {
         const response = await fetch("/api/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ repoUrl }),
+          body: JSON.stringify({ repoUrl, mode }),
         });
 
         const data = (await response.json()) as GenerateReadmeResponse | { error: string };
@@ -101,11 +115,11 @@ export function ReadmeStudio() {
         setContext(data.context);
         setSections(data.sections);
         setProvider(data.provider);
+        setScore(data.score);
+        setActiveSectionId(data.sections[0]?.id ?? null);
       } catch (requestError) {
         setError(
-          requestError instanceof Error
-            ? requestError.message
-            : "Failed to generate README.",
+          requestError instanceof Error ? requestError.message : "Failed to generate README.",
         );
       }
     });
@@ -165,214 +179,454 @@ export function ReadmeStudio() {
     URL.revokeObjectURL(objectUrl);
   }
 
+  async function handleOpenPr() {
+    if (!context) {
+      setError("Generate a README first before opening a pull request.");
+      return;
+    }
+
+    setIsOpeningPr(true);
+    setError("");
+
+    try {
+      const payload: PullRequestPayload = {
+        repoUrl: context.repoUrl,
+        markdown,
+        title:
+          mode === "improve"
+            ? "Improve README with Readme Forge"
+            : "Add generated README with Readme Forge",
+      };
+
+      const response = await fetch("/api/pull-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const data = (await response.json()) as {
+        pullRequest?: { html_url: string };
+        error?: string;
+      };
+
+      if (!response.ok || !data.pullRequest) {
+        throw new Error(
+          data.error ||
+            "Could not open a pull request. Check whether GITHUB_TOKEN has access to the target repo.",
+        );
+      }
+
+      setPullRequestUrl(data.pullRequest.html_url);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Failed to create the pull request.",
+      );
+    } finally {
+      setIsOpeningPr(false);
+    }
+  }
+
   return (
-    <main className="relative overflow-hidden">
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="animate-pulse-glow absolute top-20 left-[-120px] h-72 w-72 rounded-full bg-[rgba(97,231,200,0.08)] blur-3xl" />
-        <div className="animate-drift absolute right-[-90px] top-40 h-80 w-80 rounded-full bg-[rgba(255,179,106,0.09)] blur-3xl" />
-      </div>
-
-      <section className="mx-auto flex min-h-screen w-full max-w-7xl flex-col px-6 pb-14 pt-8 lg:px-10">
-        <motion.nav
-          initial={{ opacity: 0, y: -24 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-10 flex items-center justify-between rounded-full border border-white/8 bg-white/4 px-4 py-3 backdrop-blur"
-        >
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent)] text-[#05221e]">
-              <WandSparkles className="h-5 w-5" />
+    <main className="min-h-screen">
+      <section className="mx-auto max-w-7xl px-5 py-6 md:px-8 md:py-8">
+        <div className="mb-8 grid gap-8 border-b border-[var(--line)] pb-8 xl:grid-cols-[1.15fr_0.85fr]">
+          <div className="space-y-5">
+            <Badge variant="accent" className="w-fit">
+              Rewrite the product, not just the README
+            </Badge>
+            <h1 className="max-w-4xl text-4xl font-semibold tracking-[-0.06em] text-[var(--ink-strong)] md:text-6xl">
+              README generation with scoring, repair mode, real config awareness, and PR export.
+            </h1>
+            <p className="max-w-3xl text-base leading-7 text-[var(--ink-soft)] md:text-lg">
+              This version is built around the actual product surface: create a new README,
+              improve the one already in the repo, see where the document is weak, and push
+              the result back as a pull request.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {FEATURE_PILLARS.map((feature) => (
+                <Badge key={feature} variant="warm">
+                  {feature}
+                </Badge>
+              ))}
             </div>
-            <div>
-              <p className="text-sm font-medium uppercase tracking-[0.24em] text-[var(--muted)]">
-                Readme Forge
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="editorial-panel rounded-[28px] p-5">
+              <p className="text-xs uppercase tracking-[0.18em] text-[var(--ink-faint)]">
+                Generation mode
               </p>
-              <p className="text-sm text-white/90">Next.js README generator studio</p>
+              <p className="mt-2 text-2xl font-semibold text-[var(--ink-strong)]">
+                {mode === "generate" ? "Fresh draft" : "Improve existing"}
+              </p>
+              <p className="mt-2 text-sm leading-6 text-[var(--ink-soft)]">
+                Toggle between first-pass generation and existing README repair.
+              </p>
+            </div>
+            <div className="editorial-panel rounded-[28px] p-5">
+              <p className="text-xs uppercase tracking-[0.18em] text-[var(--ink-faint)]">
+                Provider
+              </p>
+              <p className="mt-2 text-2xl font-semibold text-[var(--ink-strong)]">
+                {provider === "gemini" ? "Gemini" : "Deterministic"}
+              </p>
+              <p className="mt-2 text-sm leading-6 text-[var(--ink-soft)]">
+                Uses a structured fallback when an AI key is not configured.
+              </p>
             </div>
           </div>
+        </div>
 
-          <div className="hidden items-center gap-3 md:flex">
-            <Badge variant="accent">Next.js</Badge>
-            <Badge variant="accent">shadcn-style UI</Badge>
-            <Badge variant="warm">Node runtime</Badge>
-          </div>
-        </motion.nav>
+        <div className="grid gap-6 xl:grid-cols-[420px_minmax(0,1fr)]">
+          <div className="space-y-6">
+            <Card>
+              <CardHeader className="pb-4">
+                <CardTitle className="text-[var(--ink-strong)]">Repository input</CardTitle>
+                <CardDescription>
+                  Generate a fresh README or repair the README already in the repository.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-2 gap-2 rounded-[24px] bg-[var(--paper-strong)] p-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMode("generate")}
+                    className={`rounded-[18px] px-4 py-3 text-sm font-medium transition ${
+                      mode === "generate"
+                        ? "bg-white text-[var(--ink-strong)] shadow-sm"
+                        : "text-[var(--ink-soft)]"
+                    }`}
+                  >
+                    Generate new
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode("improve")}
+                    className={`rounded-[18px] px-4 py-3 text-sm font-medium transition ${
+                      mode === "improve"
+                        ? "bg-white text-[var(--ink-strong)] shadow-sm"
+                        : "text-[var(--ink-soft)]"
+                    }`}
+                  >
+                    Fix existing
+                  </button>
+                </div>
 
-        <div className="grid gap-8 lg:grid-cols-[1.06fr_0.94fr]">
-          <div className="space-y-8">
-            <motion.div
-              initial={{ opacity: 0, y: 22 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.05 }}
-              className="space-y-6"
-            >
-              <Badge variant="warm" className="w-fit">
-                Public repo in. Structured README out.
-              </Badge>
-              <div className="max-w-3xl space-y-4">
-                <h1 className="max-w-3xl text-5xl font-semibold tracking-[-0.05em] text-white md:text-7xl">
-                  Build polished READMEs from actual repository context, not guesswork.
-                </h1>
-                <p className="max-w-2xl text-lg leading-8 text-[var(--muted)]">
-                  Paste any public GitHub URL. The backend inspects the repo tree,
-                  key config files, languages, and README state, then generates editable
-                  sections you can refine before export.
-                </p>
-              </div>
-            </motion.div>
+                <Input
+                  value={repoUrl}
+                  onChange={(event) => setRepoUrl(event.target.value)}
+                  placeholder="https://github.com/owner/repository"
+                />
 
-            <motion.div
-              initial={{ opacity: 0, y: 22 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.12 }}
-            >
-              <Card className="overflow-hidden">
-                <CardHeader className="gap-4">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Badge variant="accent">Reference-inspired motion</Badge>
-                    <Badge>Fresh teal/amber palette</Badge>
+                <div className="flex flex-wrap gap-2">
+                  {EXAMPLES.map((example) => (
+                    <button
+                      key={example}
+                      type="button"
+                      onClick={() => setRepoUrl(example)}
+                      className="rounded-full border border-[var(--line)] bg-white px-3 py-1.5 text-xs text-[var(--ink-soft)] transition hover:border-[var(--accent)] hover:text-[var(--ink-strong)]"
+                    >
+                      {example.replace("https://github.com/", "")}
+                    </button>
+                  ))}
+                </div>
+
+                <Button
+                  type="button"
+                  size="lg"
+                  className="w-full"
+                  onClick={handleGenerate}
+                  disabled={isGenerating || !repoUrl.trim()}
+                >
+                  {isGenerating ? (
+                    <>
+                      <LoaderCircle className="h-4 w-4 animate-spin" />
+                      Working on the draft
+                    </>
+                  ) : (
+                    <>
+                      {mode === "generate" ? "Generate README" : "Improve README"}
+                      <Sparkles className="h-4 w-4" />
+                    </>
+                  )}
+                </Button>
+
+                {pullRequestUrl ? (
+                  <a
+                    href={pullRequestUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center justify-between rounded-[20px] border border-[var(--line)] bg-white px-4 py-3 text-sm text-[var(--ink-strong)]"
+                  >
+                    Pull request created
+                    <ArrowUpRight className="h-4 w-4 text-[var(--accent-strong)]" />
+                  </a>
+                ) : null}
+
+                {error ? (
+                  <div className="rounded-[20px] border border-[#f1c0b8] bg-[#fff0eb] px-4 py-3 text-sm text-[#a94d34]">
+                    {error}
                   </div>
-                  <CardTitle className="text-2xl text-white">
-                    README generation pipeline
-                  </CardTitle>
-                  <CardDescription>
-                    Similar energy to the reference UI, but rebuilt for Next.js with a
-                    distinct look and an editor-first workflow.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {PIPELINE.map((item, index) => (
-                      <motion.div
-                        key={item}
-                        initial={{ opacity: 0, y: 16 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: 0.2 + index * 0.05 }}
-                        className="rounded-[22px] border border-white/8 bg-black/15 p-4"
-                      >
-                        <div className="mb-2 flex items-center gap-3">
-                          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-white/8 text-sm text-[var(--accent)]">
-                            {index + 1}
-                          </div>
-                          <p className="font-medium text-white">{item}</p>
-                        </div>
-                      </motion.div>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
+                ) : null}
+              </CardContent>
+            </Card>
 
-            <motion.div
-              initial={{ opacity: 0, y: 22 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.18 }}
-            >
+            {score ? (
               <Card>
-                <CardHeader>
-                  <CardTitle className="text-2xl text-white">
-                    Generate from a repository URL
-                  </CardTitle>
+                <CardHeader className="pb-4">
+                  <CardTitle className="text-[var(--ink-strong)]">README score</CardTitle>
                   <CardDescription>
-                    Start with any public GitHub repo. You can refine weak sections later
-                    without regenerating the full document.
+                    Score the current draft and show where the weak spots still are.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-5">
-                  <div className="flex flex-col gap-3 sm:flex-row">
-                    <Input
-                      value={repoUrl}
-                      onChange={(event) => setRepoUrl(event.target.value)}
-                      placeholder="https://github.com/owner/repository"
-                      className="flex-1"
-                    />
-                    <Button
-                      type="button"
-                      size="lg"
-                      onClick={handleGenerate}
-                      disabled={isGenerating || !repoUrl.trim()}
-                    >
-                      {isGenerating ? (
-                        <>
-                          <LoaderCircle className="h-4 w-4 animate-spin" />
-                          Building README
-                        </>
-                      ) : (
-                        <>
-                          Generate
-                          <ArrowRight className="h-4 w-4" />
-                        </>
-                      )}
-                    </Button>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-[24px] bg-white p-4">
+                      <p className="text-xs uppercase tracking-[0.18em] text-[var(--ink-faint)]">
+                        Current draft
+                      </p>
+                      <p className="mt-2 text-4xl font-semibold text-[var(--ink-strong)]">
+                        {score.after.overall}
+                      </p>
+                      <p className="mt-2 text-sm text-[var(--ink-soft)]">
+                        {scoreTone(score.after.overall)}
+                      </p>
+                    </div>
+                    <div className="rounded-[24px] bg-white p-4">
+                      <p className="text-xs uppercase tracking-[0.18em] text-[var(--ink-faint)]">
+                        Existing README
+                      </p>
+                      <p className="mt-2 text-4xl font-semibold text-[var(--ink-strong)]">
+                        {score.before?.overall ?? "--"}
+                      </p>
+                      <p className="mt-2 text-sm text-[var(--ink-soft)]">
+                        {score.before ? scoreTone(score.before.overall) : "No baseline"}
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
-                    {EXAMPLES.map((example) => (
-                      <button
-                        key={example}
-                        type="button"
-                        onClick={() => setRepoUrl(example)}
-                        className="rounded-full border border-white/8 bg-white/5 px-3 py-1.5 text-xs text-[var(--muted)] transition hover:border-[rgba(97,231,200,0.2)] hover:text-white"
+                  <div className="space-y-3">
+                    {score.after.items.map((item) => (
+                      <div
+                        key={item.id}
+                        className="rounded-[22px] border border-[var(--line)] bg-white p-4"
                       >
-                        {example.replace("https://github.com/", "")}
-                      </button>
+                        <div className="mb-2 flex items-center justify-between gap-3">
+                          <p className="font-medium text-[var(--ink-strong)]">{item.label}</p>
+                          <Badge variant="accent">{item.score}</Badge>
+                        </div>
+                        <p className="text-sm leading-6 text-[var(--ink-soft)]">{item.summary}</p>
+                      </div>
                     ))}
                   </div>
 
-                  {error ? (
-                    <div className="rounded-[22px] border border-[rgba(255,124,124,0.18)] bg-[rgba(255,124,124,0.08)] px-4 py-3 text-sm text-[var(--danger)]">
-                      {error}
-                    </div>
-                  ) : null}
-
-                  <div className="grid gap-4 md:grid-cols-3">
-                    <div className="rounded-[22px] border border-white/8 bg-black/15 p-4">
-                      <GitBranch className="mb-3 h-5 w-5 text-[var(--accent)]" />
-                      <p className="font-medium text-white">Repo-aware context</p>
-                      <p className="mt-2 text-sm text-[var(--muted)]">
-                        Reads repo metadata, file tree, languages, package files, and
-                        existing README content.
-                      </p>
-                    </div>
-                    <div className="rounded-[22px] border border-white/8 bg-black/15 p-4">
-                      <Sparkles className="mb-3 h-5 w-5 text-[var(--accent-warm)]" />
-                      <p className="font-medium text-white">Section-by-section output</p>
-                      <p className="mt-2 text-sm text-[var(--muted)]">
-                        Generate only the pieces you need to improve instead of replacing
-                        the whole README every time.
-                      </p>
-                    </div>
-                    <div className="rounded-[22px] border border-white/8 bg-black/15 p-4">
-                      <Braces className="mb-3 h-5 w-5 text-[var(--accent)]" />
-                      <p className="font-medium text-white">Export-ready markdown</p>
-                      <p className="mt-2 text-sm text-[var(--muted)]">
-                        Copy or download clean markdown immediately, with room for future
-                        GitHub PR integration.
-                      </p>
-                    </div>
+                  <div className="space-y-3">
+                    <p className="text-xs uppercase tracking-[0.18em] text-[var(--ink-faint)]">
+                      Suggestions
+                    </p>
+                    {score.after.suggestions.map((suggestion) => (
+                      <div
+                        key={suggestion.title}
+                        className="rounded-[20px] bg-[var(--paper)] px-4 py-3"
+                      >
+                        <div className="mb-1 flex items-center gap-2">
+                          <Badge variant="warm">{suggestion.priority}</Badge>
+                          <p className="font-medium text-[var(--ink-strong)]">{suggestion.title}</p>
+                        </div>
+                        <p className="text-sm leading-6 text-[var(--ink-soft)]">
+                          {suggestion.detail}
+                        </p>
+                      </div>
+                    ))}
                   </div>
                 </CardContent>
               </Card>
-            </motion.div>
+            ) : null}
+
+            {context ? (
+              <Card>
+                <CardHeader className="pb-4">
+                  <CardTitle className="text-[var(--ink-strong)]">Repo-aware signals</CardTitle>
+                  <CardDescription>
+                    Parsed from actual repo files, not just stars and description.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="rounded-[20px] bg-white p-4">
+                      <p className="text-xs uppercase tracking-[0.15em] text-[var(--ink-faint)]">Stars</p>
+                      <p className="mt-2 text-2xl font-semibold text-[var(--ink-strong)]">
+                        {formatNumber(context.stars)}
+                      </p>
+                    </div>
+                    <div className="rounded-[20px] bg-white p-4">
+                      <p className="text-xs uppercase tracking-[0.15em] text-[var(--ink-faint)]">Forks</p>
+                      <p className="mt-2 text-2xl font-semibold text-[var(--ink-strong)]">
+                        {formatNumber(context.forks)}
+                      </p>
+                    </div>
+                    <div className="rounded-[20px] bg-white p-4">
+                      <p className="text-xs uppercase tracking-[0.15em] text-[var(--ink-faint)]">Issues</p>
+                      <p className="mt-2 text-2xl font-semibold text-[var(--ink-strong)]">
+                        {formatNumber(context.openIssues)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-[22px] bg-white p-4">
+                    <div className="mb-2 flex items-center justify-between gap-3">
+                      <p className="font-medium text-[var(--ink-strong)]">{context.fullName}</p>
+                      <a
+                        href={context.repoUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-sm text-[var(--accent-strong)]"
+                      >
+                        Open repo
+                        <ArrowUpRight className="h-4 w-4" />
+                      </a>
+                    </div>
+                    <p className="text-sm leading-6 text-[var(--ink-soft)]">{context.description}</p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {context.frameworks.map((framework) => (
+                      <Badge key={framework} variant="accent">
+                        {framework}
+                      </Badge>
+                    ))}
+                    {!context.frameworks.length ? <Badge>No frameworks detected</Badge> : null}
+                  </div>
+
+                  <div className="space-y-3">
+                    {context.repoSignals.map((signal) => (
+                      <div
+                        key={signal.path}
+                        className="rounded-[20px] border border-[var(--line)] bg-white p-4"
+                      >
+                        <div className="mb-1 flex items-center justify-between gap-3">
+                          <p className="font-medium text-[var(--ink-strong)]">{signal.label}</p>
+                          <code className="text-xs text-[var(--ink-faint)]">{signal.path}</code>
+                        </div>
+                        {signal.snippet ? (
+                          <pre className="overflow-x-auto text-xs leading-6 text-[var(--ink-soft)]">
+                            <code>{signal.snippet}</code>
+                          </pre>
+                        ) : (
+                          <p className="text-sm text-[var(--ink-soft)]">
+                            Detected in the repository tree.
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            ) : null}
           </div>
 
-          <motion.div
-            initial={{ opacity: 0, x: 24 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: 0.16 }}
-            className="space-y-6"
-          >
-            <Card className="sticky top-6 overflow-hidden">
-              <CardHeader className="border-b border-white/8 pb-5">
+          <div className="space-y-6">
+            <div className="grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
+              <Card className="overflow-hidden">
+                <CardHeader className="border-b border-[var(--line)] pb-4">
+                  <CardTitle className="text-[var(--ink-strong)]">Editable blocks</CardTitle>
+                  <CardDescription>
+                    Select a section, rewrite it manually, or regenerate only that part.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-2 pt-4">
+                  {sections.length ? (
+                    sections.map((section) => {
+                      const isActive = activeSection?.id === section.id;
+                      return (
+                        <button
+                          key={section.id}
+                          type="button"
+                          onClick={() => setActiveSectionId(section.id)}
+                          className={`w-full rounded-[22px] border px-4 py-4 text-left transition ${
+                            isActive
+                              ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                              : "border-[var(--line)] bg-white hover:border-[var(--accent)]"
+                          }`}
+                        >
+                          <p className="font-medium text-[var(--ink-strong)]">{section.title}</p>
+                          <p className="mt-1 text-sm leading-6 text-[var(--ink-soft)]">
+                            {section.summary}
+                          </p>
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <div className="rounded-[20px] border border-dashed border-[var(--line)] bg-white px-4 py-5 text-sm text-[var(--ink-soft)]">
+                      Generate a README first to unlock the editor.
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="border-b border-[var(--line)] pb-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <CardTitle className="text-[var(--ink-strong)]">
+                        {activeSection ? activeSection.title : "Section editor"}
+                      </CardTitle>
+                      <CardDescription>
+                        {activeSection
+                          ? activeSection.summary
+                          : "Choose a section to edit its markdown."}
+                      </CardDescription>
+                    </div>
+                    {activeSection ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleRegenerate(activeSection.id)}
+                        disabled={regeneratingId === activeSection.id}
+                      >
+                        {regeneratingId === activeSection.id ? (
+                          <>
+                            <LoaderCircle className="h-4 w-4 animate-spin" />
+                            Regenerating
+                          </>
+                        ) : (
+                          <>
+                            <RefreshCcw className="h-4 w-4" />
+                            Rewrite section
+                          </>
+                        )}
+                      </Button>
+                    ) : null}
+                  </div>
+                </CardHeader>
+                <CardContent className="pt-5">
+                  {activeSection ? (
+                    <Textarea
+                      className="min-h-[460px]"
+                      value={activeSection.markdown}
+                      onChange={(event) => updateSection(activeSection.id, event.target.value)}
+                    />
+                  ) : (
+                    <div className="rounded-[20px] border border-dashed border-[var(--line)] bg-white px-4 py-5 text-sm text-[var(--ink-soft)]">
+                      No editable section selected yet.
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+
+            <Card>
+              <CardHeader className="border-b border-[var(--line)] pb-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <CardTitle className="text-2xl text-white">Rendered preview</CardTitle>
+                    <CardTitle className="text-[var(--ink-strong)]">Preview and export</CardTitle>
                     <CardDescription>
-                      {context
-                        ? `Source: ${context.fullName} · ${provider === "gemini" ? "Gemini" : "Structured fallback"}`
-                        : "Preview appears here before export."}
+                      Copy markdown, download it, or open a pull request back to the repo.
                     </CardDescription>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <Button variant="secondary" size="sm" onClick={handleCopy}>
                       <Copy className="h-4 w-4" />
                       {copied ? "Copied" : "Copy"}
@@ -381,133 +635,32 @@ export function ReadmeStudio() {
                       <Download className="h-4 w-4" />
                       Download
                     </Button>
+                    <Button
+                      variant="default"
+                      size="sm"
+                      onClick={handleOpenPr}
+                      disabled={!context || isOpeningPr}
+                    >
+                      {isOpeningPr ? (
+                        <>
+                          <LoaderCircle className="h-4 w-4 animate-spin" />
+                          Opening PR
+                        </>
+                      ) : (
+                        "Open PR"
+                      )}
+                    </Button>
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="max-h-[72vh] overflow-y-auto pt-6">
-                <article className="markdown-body text-sm">
-                  <ReactMarkdown>{markdown}</ReactMarkdown>
+              <CardContent className="pt-6">
+                <article className="markdown-body min-h-[560px] rounded-[28px] border border-[var(--line)] bg-white p-6">
+                  <ReactMarkdown>{deferredMarkdown}</ReactMarkdown>
                 </article>
               </CardContent>
             </Card>
-          </motion.div>
+          </div>
         </div>
-
-        <section className="mt-10 grid gap-6 lg:grid-cols-[0.95fr_1.05fr]">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-2xl text-white">Detected repo context</CardTitle>
-              <CardDescription>
-                This is the structured data the backend extracts before generation.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4 text-sm text-[var(--muted)]">
-              {context ? (
-                <>
-                  <div className="flex flex-wrap gap-2">
-                    {context.frameworks.map((framework) => (
-                      <Badge key={framework} variant="accent">
-                        {framework}
-                      </Badge>
-                    ))}
-                    {!context.frameworks.length ? <Badge>No frameworks detected yet</Badge> : null}
-                  </div>
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <div className="rounded-[22px] border border-white/8 bg-black/15 p-4">
-                      <p className="mb-2 text-xs uppercase tracking-[0.2em] text-white/60">
-                        Commands
-                      </p>
-                      <p>Install: {context.installCommand}</p>
-                      <p>Dev: {context.devCommand}</p>
-                      <p>Test: {context.testCommand || "Not detected"}</p>
-                    </div>
-                    <div className="rounded-[22px] border border-white/8 bg-black/15 p-4">
-                      <p className="mb-2 text-xs uppercase tracking-[0.2em] text-white/60">
-                        Top directories
-                      </p>
-                      <p>{context.topLevelDirectories.join(", ") || "No directories detected"}</p>
-                    </div>
-                  </div>
-                  <div className="rounded-[24px] border border-white/8 bg-[#07101b] p-4">
-                    <pre className="overflow-x-auto text-xs leading-6 text-[#c9daef]">
-                      <code>{JSON.stringify(context, null, 2)}</code>
-                    </pre>
-                  </div>
-                </>
-              ) : (
-                <div className="rounded-[22px] border border-dashed border-white/12 bg-black/10 p-5 text-sm">
-                  Generate a README to populate the parser context, language mix,
-                  scripts, framework hints, and tree summary.
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-2xl text-white">Editable README blocks</CardTitle>
-              <CardDescription>
-                Each section stays editable, and weak sections can be regenerated on demand.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              {sections.length ? (
-                sections.map((section) => (
-                  <div
-                    key={section.id}
-                    className="rounded-[24px] border border-white/8 bg-black/12 p-4"
-                  >
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-medium text-white">{section.title}</p>
-                        <p className="text-xs text-[var(--muted)]">{section.summary}</p>
-                      </div>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => handleRegenerate(section.id)}
-                        disabled={regeneratingId === section.id}
-                      >
-                        {regeneratingId === section.id ? (
-                          <>
-                            <LoaderCircle className="h-4 w-4 animate-spin" />
-                            Regenerating
-                          </>
-                        ) : (
-                          <>
-                            <RefreshCcw className="h-4 w-4" />
-                            Regenerate
-                          </>
-                        )}
-                      </Button>
-                    </div>
-                    <Textarea
-                      value={section.markdown}
-                      onChange={(event) => updateSection(section.id, event.target.value)}
-                    />
-                  </div>
-                ))
-              ) : (
-                <div className="rounded-[22px] border border-dashed border-white/12 bg-black/10 p-5 text-sm text-[var(--muted)]">
-                  The first generation will create editable sections for overview,
-                  features, stack, getting started, scripts, structure, and contribution notes.
-                </div>
-              )}
-
-              <div className="rounded-[24px] border border-white/8 bg-black/12 p-4">
-                <div className="mb-3 flex items-center gap-3">
-                  <FileCode2 className="h-5 w-5 text-[var(--accent-warm)]" />
-                  <p className="font-medium text-white">Next step ideas</p>
-                </div>
-                <ul className="space-y-2 text-sm text-[var(--muted)]">
-                  <li>GitHub App auth for opening PRs directly from the editor.</li>
-                  <li>Template presets for SaaS, libraries, CLIs, and starter kits.</li>
-                  <li>README scoring to show what is still weak after generation.</li>
-                </ul>
-              </div>
-            </CardContent>
-          </Card>
-        </section>
       </section>
     </main>
   );

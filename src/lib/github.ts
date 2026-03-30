@@ -1,4 +1,4 @@
-import { RepoContext, RepoLanguage } from "@/lib/types";
+import { PullRequestPayload, RepoContext, RepoFileSignal, RepoLanguage } from "@/lib/types";
 
 const GITHUB_API_BASE = "https://api.github.com";
 
@@ -14,6 +14,14 @@ const ROOT_CANDIDATES = [
   ".env.example",
   "README.md",
   "readme.md",
+  "docker-compose.yml",
+  "docker-compose.yaml",
+  "vercel.json",
+  "tsconfig.json",
+  "next.config.js",
+  "next.config.ts",
+  "vite.config.ts",
+  "vite.config.js",
 ];
 
 type RepoApiResponse = {
@@ -90,6 +98,10 @@ function parseRepoUrl(repoUrl: string) {
   };
 }
 
+export function parseGitHubRepoUrl(repoUrl: string) {
+  return parseRepoUrl(repoUrl);
+}
+
 function summarizeLanguages(languages: Record<string, number>) {
   const total = Object.values(languages).reduce((sum, value) => sum + value, 0) || 1;
 
@@ -127,6 +139,14 @@ function parsePackageJson(packageJsonRaw?: string | null) {
   } catch {
     return null;
   }
+}
+
+function trimSnippet(content?: string | null) {
+  if (!content) {
+    return null;
+  }
+
+  return content.split("\n").slice(0, 12).join("\n").slice(0, 500);
 }
 
 function detectFrameworks(
@@ -220,6 +240,7 @@ function deriveCommands(packageManager: RepoContext["packageManager"], packageJs
       installCommand: scripts.install ?? "pip install -r requirements.txt",
       devCommand: scripts.dev ?? scripts.start ?? "python main.py",
       testCommand: scripts.test ?? null,
+      scripts,
     };
   }
 
@@ -255,7 +276,66 @@ function deriveCommands(packageManager: RepoContext["packageManager"], packageJs
     installCommand: scripts.install ?? base.install,
     devCommand: scripts.dev ?? scripts.start ?? base.dev,
     testCommand: scripts.test ?? null,
+    scripts,
   };
+}
+
+function collectRepoSignals(
+  tree: string[],
+  fileMap: Array<[string, string | null]>,
+): RepoFileSignal[] {
+  const labels: Record<string, string> = {
+    "package.json": "Node package manifest",
+    "requirements.txt": "Python requirements",
+    "pyproject.toml": "Python project config",
+    "Dockerfile": "Docker build config",
+    "docker-compose.yml": "Compose services",
+    "docker-compose.yaml": "Compose services",
+    ".env.example": "Environment template",
+    "vercel.json": "Vercel deployment config",
+    "tsconfig.json": "TypeScript config",
+    "next.config.ts": "Next.js config",
+    "next.config.js": "Next.js config",
+    "vite.config.ts": "Vite config",
+    "vite.config.js": "Vite config",
+  };
+
+  const signals = fileMap
+    .filter(([path]) => labels[path])
+    .map(([path, content]) => ({
+      path,
+      label: labels[path],
+      snippet: trimSnippet(content),
+    }));
+
+  const workflow = tree.find((path) => path.startsWith(".github/workflows/"));
+  if (workflow) {
+    signals.push({
+      path: workflow,
+      label: "GitHub Actions workflow",
+      snippet: null,
+    });
+  }
+
+  return signals.slice(0, 8);
+}
+
+async function githubRequest(path: string, init?: RequestInit) {
+  const response = await fetch(`${GITHUB_API_BASE}${path}`, {
+    ...init,
+    headers: {
+      ...githubHeaders(),
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  if (!response.ok) {
+    const details = await response.text();
+    throw new Error(`GitHub request failed for ${path}: ${details}`);
+  }
+
+  return response;
 }
 
 export async function buildRepoContext(repoUrl: string): Promise<RepoContext> {
@@ -277,10 +357,12 @@ export async function buildRepoContext(repoUrl: string): Promise<RepoContext> {
   const rootFiles = new Set(tree.filter((path) => !path.includes("/")));
 
   const fileMap = await Promise.all(
-    ROOT_CANDIDATES.filter((candidate) => rootFiles.has(candidate)).map(async (path) => [
-      path,
-      await fetchRawFile(owner, repo, repoData.default_branch, path),
-    ]),
+    ROOT_CANDIDATES.filter((candidate) => rootFiles.has(candidate)).map(
+      async (path): Promise<[string, string | null]> => [
+        path,
+        await fetchRawFile(owner, repo, repoData.default_branch, path),
+      ],
+    ),
   );
 
   const packageFiles = {
@@ -297,6 +379,7 @@ export async function buildRepoContext(repoUrl: string): Promise<RepoContext> {
   const featureHints = detectFeatureHints(tree, frameworks, repoData.topics ?? []);
   const deploymentHints = detectDeploymentHints(tree);
   const commands = deriveCommands(packageManager, packageFiles.packageJson);
+  const parsedPackageJson = parsePackageJson(packageFiles.packageJson);
   const topLevelDirectories = Array.from(
     new Set(
       tree
@@ -312,6 +395,7 @@ export async function buildRepoContext(repoUrl: string): Promise<RepoContext> {
   const existingReadme = existingReadmePath
     ? await fetchRawFile(owner, repo, repoData.default_branch, existingReadmePath)
     : null;
+  const repoSignals = collectRepoSignals(tree, fileMap);
 
   return {
     repoUrl,
@@ -335,8 +419,74 @@ export async function buildRepoContext(repoUrl: string): Promise<RepoContext> {
     installCommand: commands.installCommand,
     devCommand: commands.devCommand,
     testCommand: commands.testCommand,
+    scripts: parsedPackageJson?.scripts ?? {},
     frameworks,
     deploymentHints,
     featureHints,
+    repoSignals,
   };
+}
+
+export async function createReadmePullRequest({
+  repoUrl,
+  markdown,
+  title,
+  body,
+}: PullRequestPayload) {
+  if (!process.env.GITHUB_TOKEN) {
+    throw new Error("GITHUB_TOKEN is required to open a pull request.");
+  }
+
+  const { owner, repo } = parseRepoUrl(repoUrl);
+  const repoData = await githubJson<RepoApiResponse>(`/repos/${owner}/${repo}`);
+  const baseBranch = repoData.default_branch;
+
+  const branchName = `readme-forge/${Date.now()}`;
+
+  const refResponse = await githubJson<{ object: { sha: string } }>(
+    `/repos/${owner}/${repo}/git/ref/heads/${baseBranch}`,
+  );
+
+  await githubRequest(`/repos/${owner}/${repo}/git/refs`, {
+    method: "POST",
+    body: JSON.stringify({
+      ref: `refs/heads/${branchName}`,
+      sha: refResponse.object.sha,
+    }),
+  });
+
+  const readmeResponse = await fetch(
+    `${GITHUB_API_BASE}/repos/${owner}/${repo}/contents/README.md?ref=${branchName}`,
+    {
+      headers: githubHeaders(),
+    },
+  );
+
+  const existing = readmeResponse.ok
+    ? ((await readmeResponse.json()) as { sha: string })
+    : null;
+
+  await githubRequest(`/repos/${owner}/${repo}/contents/README.md`, {
+    method: "PUT",
+    body: JSON.stringify({
+      message: "docs: update README via Readme Forge",
+      content: Buffer.from(markdown, "utf8").toString("base64"),
+      branch: branchName,
+      sha: existing?.sha,
+    }),
+  });
+
+  const prResponse = await githubRequest(`/repos/${owner}/${repo}/pulls`, {
+    method: "POST",
+    body: JSON.stringify({
+      title: title ?? "Improve README with Readme Forge",
+      head: branchName,
+      base: baseBranch,
+      body:
+        body ??
+        "This pull request updates the repository README using Readme Forge's generated draft.",
+    }),
+  });
+
+  return (await prResponse.json()) as { html_url: string; number: number };
 }

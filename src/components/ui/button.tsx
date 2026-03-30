@@ -5,16 +5,16 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[#08111f]",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
   {
     variants: {
       variant: {
         default:
-          "bg-[var(--accent)] text-[#05221e] hover:bg-[var(--accent-strong)] shadow-[0_12px_40px_rgba(97,231,200,0.18)]",
+          "bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-strong)] shadow-[0_10px_24px_rgba(182,77,47,0.18)]",
         secondary:
-          "border border-white/10 bg-white/5 text-white hover:bg-white/10",
-        ghost: "text-[var(--muted)] hover:bg-white/5 hover:text-white",
-        warm: "bg-[var(--accent-warm)] text-[#2b1500] hover:opacity-90",
+          "border border-[var(--line)] bg-white text-[var(--ink-strong)] hover:bg-[var(--paper)]",
+        ghost: "text-[var(--ink-soft)] hover:bg-white hover:text-[var(--ink-strong)]",
+        warm: "bg-[var(--paper-strong)] text-[var(--ink-strong)] hover:opacity-90",
       },
       size: {
         default: "h-11 px-5 py-2",
