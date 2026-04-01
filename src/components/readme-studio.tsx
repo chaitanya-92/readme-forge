@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   FileCode2,
+  GitBranch,
   LoaderCircle,
   SearchCode,
   Sparkles,
@@ -135,13 +136,13 @@ export function ReadmeStudio() {
           </div>
 
           <nav className="hidden items-center gap-10 text-sm text-[var(--ink-soft)] md:flex">
-            <a href="#how-it-works" className="hover:text-[var(--ink-strong)]">
+            <a href="#how-it-works" className="nav-link hover:text-[var(--ink-strong)]">
               How it works
             </a>
-            <a href="#preview" className="hover:text-[var(--ink-strong)]">
+            <a href="#preview" className="nav-link hover:text-[var(--ink-strong)]">
               Preview
             </a>
-            <a href="#features" className="hover:text-[var(--ink-strong)]">
+            <a href="#features" className="nav-link hover:text-[var(--ink-strong)]">
               Features
             </a>
           </nav>
@@ -158,12 +159,12 @@ export function ReadmeStudio() {
             Powered by real repo context
           </Badge>
 
-          <h1 className="text-5xl font-semibold leading-[0.95] tracking-[-0.06em] text-[var(--ink-strong)] md:text-7xl">
-            Generate a GitHub
+          <h1 className="hero-copy text-5xl font-semibold leading-[0.95] tracking-[-0.06em] text-[var(--ink-strong)] md:text-7xl">
+            Generate a GitHub <GitBranch className="mb-2 ml-2 inline h-[0.72em] w-[0.72em]" />
             <br />
             README
             <br />
-            <span className="text-[var(--accent)]">instantly.</span>
+            <span className="handwritten">instantly!!</span>
           </h1>
 
           <p className="mx-auto mt-8 max-w-3xl text-xl leading-9 text-[var(--ink-soft)]">
@@ -262,20 +263,20 @@ export function ReadmeStudio() {
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-[28px] border border-[var(--line)] bg-[var(--paper)]">
-            <div className="flex items-center justify-between border-b border-[var(--line)] bg-[var(--paper-strong)] px-4 py-3">
+          <div className="preview-shell overflow-hidden rounded-[28px] border border-[var(--line)]">
+            <div className="preview-toolbar flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
               <div className="flex items-center gap-3">
                 <div className="flex gap-2">
                   <span className="h-3 w-3 rounded-full bg-[#ff5f57]" />
                   <span className="h-3 w-3 rounded-full bg-[#febc2e]" />
                   <span className="h-3 w-3 rounded-full bg-[#28c840]" />
                 </div>
-                <span className="text-sm text-[var(--ink-soft)]">README.md</span>
+                <span className="preview-label text-sm text-[var(--ink-soft)]">README.md</span>
               </div>
               <Badge variant="accent">{provider === "gemini" ? "AI" : "Rendered"}</Badge>
             </div>
 
-            <div className="px-6 py-8 md:px-10">
+            <div className="preview-body px-6 py-8 md:px-10">
               <article className="markdown-body min-h-[520px]">
                 <ReactMarkdown>{deferredMarkdown}</ReactMarkdown>
               </article>
@@ -299,7 +300,7 @@ export function ReadmeStudio() {
           {FEATURES.map((feature) => {
             const Icon = feature.icon;
             return (
-              <Card key={feature.title} className="min-h-[220px]">
+              <Card key={feature.title} className="feature-card surface-hover min-h-[220px]">
                 <CardHeader>
                   <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
                     <Icon className="h-5 w-5" />
