@@ -42,7 +42,7 @@ type TreeApiResponse = {
 };
 
 function getDefaultGitHubToken() {
-  return process.env.GITHUB_TOKEN ?? process.env.GITHUB_BOT_TOKEN ?? null;
+  return process.env.GITHUB_BOT_TOKEN ?? null;
 }
 
 function githubHeaders(token = getDefaultGitHubToken()) {
