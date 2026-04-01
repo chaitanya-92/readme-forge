@@ -41,22 +41,30 @@ type TreeApiResponse = {
   tree: Array<{ path: string; type: "blob" | "tree" }>;
 };
 
-function githubHeaders() {
+function getDefaultGitHubToken() {
+  return process.env.GITHUB_TOKEN ?? process.env.GITHUB_BOT_TOKEN ?? null;
+}
+
+function githubHeaders(token = getDefaultGitHubToken()) {
   const headers: HeadersInit = {
     Accept: "application/vnd.github+json",
     "User-Agent": "readme-forge",
   };
 
-  if (process.env.GITHUB_TOKEN) {
-    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
 
   return headers;
 }
 
-async function githubJson<T>(path: string): Promise<T> {
+async function githubJson<T>(path: string, init?: RequestInit, token?: string): Promise<T> {
   const response = await fetch(`${GITHUB_API_BASE}${path}`, {
-    headers: githubHeaders(),
+    ...init,
+    headers: {
+      ...githubHeaders(token),
+      ...(init?.headers ?? {}),
+    },
     next: { revalidate: 0 },
   });
 
@@ -320,11 +328,11 @@ function collectRepoSignals(
   return signals.slice(0, 8);
 }
 
-async function githubRequest(path: string, init?: RequestInit) {
+async function githubRequestWithToken(path: string, token?: string, init?: RequestInit) {
   const response = await fetch(`${GITHUB_API_BASE}${path}`, {
     ...init,
     headers: {
-      ...githubHeaders(),
+      ...githubHeaders(token),
       "Content-Type": "application/json",
       ...(init?.headers ?? {}),
     },
@@ -336,6 +344,41 @@ async function githubRequest(path: string, init?: RequestInit) {
   }
 
   return response;
+}
+
+async function githubMaybeJson<T>(path: string, token?: string) {
+  const response = await fetch(`${GITHUB_API_BASE}${path}`, {
+    headers: githubHeaders(token),
+    next: { revalidate: 0 },
+  });
+
+  if (response.status === 404) {
+    return null;
+  }
+
+  if (!response.ok) {
+    const details = await response.text();
+    throw new Error(`GitHub request failed for ${path}: ${details}`);
+  }
+
+  return (await response.json()) as T;
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForFork(owner: string, repo: string, token: string) {
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const fork = await githubMaybeJson<RepoApiResponse>(`/repos/${owner}/${repo}`, token);
+    if (fork?.default_branch) {
+      return fork;
+    }
+
+    await sleep(1500);
+  }
+
+  throw new Error("Timed out while waiting for the bot fork to become ready.");
 }
 
 export async function buildRepoContext(repoUrl: string): Promise<RepoContext> {
@@ -433,21 +476,46 @@ export async function createReadmePullRequest({
   title,
   body,
 }: PullRequestPayload) {
-  if (!process.env.GITHUB_TOKEN) {
-    throw new Error("GITHUB_TOKEN is required to open a pull request.");
+  const botToken = process.env.GITHUB_BOT_TOKEN;
+  const botOwner = process.env.GITHUB_BOT_OWNER;
+
+  if (!botToken || !botOwner) {
+    throw new Error("GITHUB_BOT_TOKEN and GITHUB_BOT_OWNER are required to open PRs via the bot.");
   }
 
   const { owner, repo } = parseRepoUrl(repoUrl);
-  const repoData = await githubJson<RepoApiResponse>(`/repos/${owner}/${repo}`);
-  const baseBranch = repoData.default_branch;
+  const [repoData, botViewer] = await Promise.all([
+    githubJson<RepoApiResponse>(`/repos/${owner}/${repo}`, undefined, botToken),
+    githubJson<{ login: string }>(`/user`, undefined, botToken),
+  ]);
 
+  const baseBranch = repoData.default_branch;
   const branchName = `readme-forge/${Date.now()}`;
 
+  const forkRequestBody =
+    botOwner !== botViewer.login ? { organization: botOwner } : {};
+
+  try {
+    await githubRequestWithToken(`/repos/${owner}/${repo}/forks`, botToken, {
+      method: "POST",
+      body: JSON.stringify(forkRequestBody),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown GitHub fork error.";
+    if (!message.includes("name already exists on this account") && !message.includes("fork already exists")) {
+      throw error;
+    }
+  }
+
+  const forkRepo = await waitForFork(botOwner, repo, botToken);
+
   const refResponse = await githubJson<{ object: { sha: string } }>(
-    `/repos/${owner}/${repo}/git/ref/heads/${baseBranch}`,
+    `/repos/${botOwner}/${repo}/git/ref/heads/${forkRepo.default_branch}`,
+    undefined,
+    botToken,
   );
 
-  await githubRequest(`/repos/${owner}/${repo}/git/refs`, {
+  await githubRequestWithToken(`/repos/${botOwner}/${repo}/git/refs`, botToken, {
     method: "POST",
     body: JSON.stringify({
       ref: `refs/heads/${branchName}`,
@@ -456,9 +524,9 @@ export async function createReadmePullRequest({
   });
 
   const readmeResponse = await fetch(
-    `${GITHUB_API_BASE}/repos/${owner}/${repo}/contents/README.md?ref=${branchName}`,
+    `${GITHUB_API_BASE}/repos/${botOwner}/${repo}/contents/README.md?ref=${branchName}`,
     {
-      headers: githubHeaders(),
+      headers: githubHeaders(botToken),
     },
   );
 
@@ -466,7 +534,7 @@ export async function createReadmePullRequest({
     ? ((await readmeResponse.json()) as { sha: string })
     : null;
 
-  await githubRequest(`/repos/${owner}/${repo}/contents/README.md`, {
+  await githubRequestWithToken(`/repos/${botOwner}/${repo}/contents/README.md`, botToken, {
     method: "PUT",
     body: JSON.stringify({
       message: "docs: update README via Readme Forge",
@@ -476,15 +544,16 @@ export async function createReadmePullRequest({
     }),
   });
 
-  const prResponse = await githubRequest(`/repos/${owner}/${repo}/pulls`, {
+  const prResponse = await githubRequestWithToken(`/repos/${owner}/${repo}/pulls`, botToken, {
     method: "POST",
     body: JSON.stringify({
       title: title ?? "Improve README with Readme Forge",
-      head: branchName,
+      head: `${botOwner}:${branchName}`,
       base: baseBranch,
       body:
         body ??
         "This pull request updates the repository README using Readme Forge's generated draft.",
+      maintainer_can_modify: true,
     }),
   });
 

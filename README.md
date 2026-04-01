@@ -28,7 +28,7 @@ Readme Forge is a `Next.js` README generator that turns a public GitHub reposito
 - README scoring with section-by-section quality breakdown
 - Suggestions for weak sections
 - Repo-aware parsing from real files such as `package.json`, `Dockerfile`, `tsconfig.json`, `vercel.json`, and more
-- PR export mode that can commit `README.md` to a new branch and open a pull request
+- Bot PR export mode that forks public repositories into a shared bot account, commits `README.md`, and opens a pull request back to upstream
 
 ## Local Development
 
@@ -57,10 +57,14 @@ Create a `.env.local` file from `.env.example`.
 
 ```bash
 GITHUB_TOKEN=
+GITHUB_BOT_TOKEN=
+GITHUB_BOT_OWNER=
 GEMINI_API_KEY=
 ```
 
-- `GITHUB_TOKEN`: optional for rate limits, required for opening PRs to repositories the token can access
+- `GITHUB_TOKEN`: optional, used for higher GitHub API limits while parsing public repositories
+- `GITHUB_BOT_TOKEN`: required for bot-owned fork and pull request creation
+- `GITHUB_BOT_OWNER`: required GitHub username or organization where the bot fork should be created
 - `GEMINI_API_KEY`: optional, enables Gemini-backed generation instead of deterministic fallback output
 
 ## API Routes
@@ -73,9 +77,9 @@ GEMINI_API_KEY=
   - regenerates only one README section
 - `POST /api/pull-request`
   - accepts a repo URL and markdown
-  - creates a branch, updates `README.md`, and opens a pull request
+  - forks the public repository into the configured bot account, creates a branch in the fork, updates `README.md`, and opens a pull request upstream
 
 ## Notes
 
 - The current UI has been rebuilt around a lighter editorial theme and a faster editing flow.
-- PR creation depends on the configured `GITHUB_TOKEN` having access to the target repository.
+- PR creation now depends on `GITHUB_BOT_TOKEN` and `GITHUB_BOT_OWNER`, and is designed for public repositories that can be forked by the shared bot account.
