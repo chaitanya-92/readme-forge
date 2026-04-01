@@ -8,6 +8,8 @@ import {
   FileCode2,
   GitBranch,
   LoaderCircle,
+  Minus,
+  Plus,
   SearchCode,
   Sparkles,
   WandSparkles,
@@ -18,10 +20,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { addHistoryItem, readHistory, type HistoryItem } from "@/lib/generation-history";
+import { createMarkdownDiff } from "@/lib/markdown-diff";
 import type {
   ApiResponse,
   GenerateMode,
   GenerateReadmeResponse,
+  ReadmeScore,
   ReadmeSection,
   RepoContext,
 } from "@/lib/types";
@@ -74,17 +78,23 @@ export function ReadmeStudio() {
   const [mode, setMode] = useState<GenerateMode>("generate");
   const [provider, setProvider] = useState<GenerateReadmeResponse["provider"]>("deterministic");
   const [context, setContext] = useState<RepoContext | null>(null);
+  const [score, setScore] = useState<{ before: ReadmeScore | null; after: ReadmeScore } | null>(
+    null,
+  );
   const [sections, setSections] = useState<ReadmeSection[]>([]);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [isGenerating, startGenerating] = useTransition();
   const [history, setHistory] = useState<HistoryItem[]>(() => readHistory());
+  const [previewTab, setPreviewTab] = useState<"rendered" | "markdown" | "diff">("rendered");
 
   const markdown = useMemo(
     () => (sections.length ? joinMarkdown(sections) : DEFAULT_MARKDOWN),
     [sections],
   );
   const deferredMarkdown = useDeferredValue(markdown);
+  const beforeMarkdown = context?.existingReadme ?? "";
+  const diff = useMemo(() => createMarkdownDiff(beforeMarkdown, markdown), [beforeMarkdown, markdown]);
 
   function handleGenerate() {
     setError("");
@@ -107,6 +117,8 @@ export function ReadmeStudio() {
         setContext(data.context);
         setSections(data.sections);
         setProvider(data.provider);
+        setScore(data.score);
+        setPreviewTab(data.context.existingReadme ? "diff" : "rendered");
         setHistory(
           addHistoryItem({
             id: `${Date.now()}`,
@@ -269,7 +281,10 @@ export function ReadmeStudio() {
             <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[var(--ink-faint)]">
               Live Preview
             </p>
-            <div className="flex gap-2">
+            <div className="flex items-center gap-2">
+              {score ? (
+                <Badge variant="accent">Score {score.after.overall}</Badge>
+              ) : null}
               <Button variant="secondary" size="sm" onClick={handleCopy}>
                 <Copy className="h-4 w-4" />
                 {copied ? "Copied" : "Copy"}
@@ -291,13 +306,114 @@ export function ReadmeStudio() {
                 </div>
                 <span className="preview-label text-sm text-[var(--ink-soft)]">README.md</span>
               </div>
-              <Badge variant="accent">{provider === "gemini" ? "AI" : "Rendered"}</Badge>
+              <div className="flex items-center gap-2">
+                <div className="rounded-full border border-[var(--line)] bg-[var(--paper)] p-1">
+                  {(["rendered", "markdown", "diff"] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setPreviewTab(tab)}
+                      className={`rounded-full px-3 py-1 text-xs capitalize transition ${
+                        previewTab === tab
+                          ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                          : "text-[var(--ink-soft)]"
+                      }`}
+                    >
+                      {tab}
+                    </button>
+                  ))}
+                </div>
+                <Badge variant="accent">{provider === "gemini" ? "AI" : "Rendered"}</Badge>
+              </div>
             </div>
 
             <div className="preview-body px-6 py-8 md:px-10">
-              <article className="markdown-body min-h-[520px]">
-                <ReactMarkdown>{deferredMarkdown}</ReactMarkdown>
-              </article>
+              {previewTab === "rendered" ? (
+                <article className="markdown-body min-h-[520px]">
+                  <ReactMarkdown>{deferredMarkdown}</ReactMarkdown>
+                </article>
+              ) : null}
+
+              {previewTab === "markdown" ? (
+                <pre className="min-h-[520px] overflow-x-auto rounded-[24px] border border-[var(--line)] bg-[rgba(255,255,255,0.02)] p-5 text-sm leading-7 text-[var(--ink-soft)]">
+                  <code>{markdown}</code>
+                </pre>
+              ) : null}
+
+              {previewTab === "diff" ? (
+                beforeMarkdown ? (
+                  <div className="space-y-4">
+                    <div className="grid gap-3 md:grid-cols-3">
+                      <div className="rounded-[18px] border border-[rgba(255,138,61,0.2)] bg-[rgba(255,138,61,0.08)] px-4 py-3">
+                        <div className="flex items-center gap-2 text-[var(--accent)]">
+                          <Plus className="h-4 w-4" />
+                          <span className="text-sm font-medium">Added</span>
+                        </div>
+                        <p className="mt-2 text-2xl font-semibold text-[var(--ink-strong)]">
+                          {diff.stats.added}
+                        </p>
+                      </div>
+                      <div className="rounded-[18px] border border-[rgba(255,95,87,0.2)] bg-[rgba(255,95,87,0.08)] px-4 py-3">
+                        <div className="flex items-center gap-2 text-[#ff8c84]">
+                          <Minus className="h-4 w-4" />
+                          <span className="text-sm font-medium">Removed</span>
+                        </div>
+                        <p className="mt-2 text-2xl font-semibold text-[var(--ink-strong)]">
+                          {diff.stats.removed}
+                        </p>
+                      </div>
+                      <div className="rounded-[18px] border border-[var(--line)] bg-[rgba(255,255,255,0.02)] px-4 py-3">
+                        <div className="flex items-center gap-2 text-[var(--ink-soft)]">
+                          <span className="text-sm font-medium">Previous score</span>
+                        </div>
+                        <p className="mt-2 text-2xl font-semibold text-[var(--ink-strong)]">
+                          {score?.before?.overall ?? "--"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="overflow-hidden rounded-[24px] border border-[var(--line)] bg-[rgba(255,255,255,0.02)]">
+                      <div className="grid grid-cols-[44px_minmax(0,1fr)] border-b border-[var(--line)] bg-[rgba(255,255,255,0.03)] px-4 py-2 text-xs uppercase tracking-[0.18em] text-[var(--ink-faint)]">
+                        <span>Type</span>
+                        <span>Line</span>
+                      </div>
+                      <div className="max-h-[520px] overflow-y-auto">
+                        {diff.lines.map((line, index) => (
+                          <div
+                            key={`${line.type}-${index}`}
+                            className={`grid grid-cols-[44px_minmax(0,1fr)] px-4 py-1.5 text-sm leading-7 ${
+                              line.type === "added"
+                                ? "bg-[rgba(255,138,61,0.08)]"
+                                : line.type === "removed"
+                                  ? "bg-[rgba(255,95,87,0.08)]"
+                                  : ""
+                            }`}
+                          >
+                            <span
+                              className={`font-mono ${
+                                line.type === "added"
+                                  ? "text-[var(--accent)]"
+                                  : line.type === "removed"
+                                    ? "text-[#ff8c84]"
+                                    : "text-[var(--ink-faint)]"
+                              }`}
+                            >
+                              {line.type === "added" ? "+" : line.type === "removed" ? "-" : " "}
+                            </span>
+                            <code className="block overflow-x-auto whitespace-pre text-[var(--ink-soft)]">
+                              {line.value || " "}
+                            </code>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex min-h-[320px] items-center justify-center rounded-[24px] border border-dashed border-[var(--line)] text-sm text-[var(--ink-soft)]">
+                    No existing README was detected for this repository, so there is nothing to diff yet.
+                  </div>
+                )
+              ) : null}
             </div>
           </div>
         </section>
