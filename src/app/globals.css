@@ -1,26 +1,26 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f4efe7;
-  --paper: #fbf7f2;
-  --paper-strong: #efe5d9;
-  --foreground: #231b15;
-  --ink-strong: #231b15;
-  --ink-soft: #6f6257;
-  --ink-faint: #9f9186;
-  --line: #decec0;
-  --accent: #d76543;
-  --accent-strong: #b64d2f;
-  --accent-soft: #f8ddd2;
-  --accent-ink: #fff8f4;
-  --success-soft: #dceadf;
-  --success-ink: #205b32;
+  --background: #08080b;
+  --paper: #0f0f13;
+  --paper-strong: #17171d;
+  --foreground: #f3f3f5;
+  --ink-strong: #f3f3f5;
+  --ink-soft: #a3a3ad;
+  --ink-faint: #6f6f7a;
+  --line: #24242c;
+  --accent: #ff8a3d;
+  --accent-strong: #ff6a1a;
+  --accent-soft: rgba(255, 138, 61, 0.12);
+  --accent-ink: #160d07;
+  --success-soft: rgba(255, 138, 61, 0.14);
+  --success-ink: #ff9e63;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: Georgia, "Times New Roman", serif;
+  --font-sans: "Avenir Next", "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", "SFMono-Regular", monospace;
 }
 
@@ -35,11 +35,10 @@ html {
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
   background-image:
-    radial-gradient(circle at top left, rgba(215, 101, 67, 0.08), transparent 22%),
-    radial-gradient(circle at 80% 8%, rgba(128, 81, 43, 0.08), transparent 18%),
-    linear-gradient(180deg, #f4efe7 0%, #f7f1ea 100%);
+    radial-gradient(circle at 50% 10%, rgba(255, 138, 61, 0.08), transparent 16%),
+    linear-gradient(180deg, #08080b 0%, #0a0a0d 100%);
 }
 
 a {
@@ -52,9 +51,9 @@ a {
 }
 
 .editorial-panel {
-  background: linear-gradient(180deg, rgba(251, 247, 242, 0.96), rgba(246, 239, 230, 0.96));
+  background: linear-gradient(180deg, rgba(20, 20, 25, 0.96), rgba(12, 12, 16, 0.96));
   border: 1px solid var(--line);
-  box-shadow: 0 20px 60px rgba(76, 47, 24, 0.06);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.32);
 }
 
 .markdown-body h1 {
@@ -88,14 +87,14 @@ a {
 
 .markdown-body pre {
   @apply mb-5 overflow-x-auto rounded-2xl p-4;
-  background: #fcfaf7;
+  background: #17171d;
   border: 1px solid var(--line);
 }
 
 .markdown-body code {
   @apply rounded px-1.5 py-0.5 text-sm;
-  background: #f4e6de;
-  color: #8f3f26;
+  background: rgba(255, 138, 61, 0.1);
+  color: #ffb88c;
 }
 
 .markdown-body pre code {
@@ -114,7 +113,7 @@ a {
 }
 
 .markdown-body th {
-  background: #f7efe8;
+  background: #141419;
 }
 
 .markdown-body td {
@@ -128,4 +127,8 @@ a {
 .markdown-body hr {
   @apply my-8;
   border-color: var(--line);
+}
+
+.hero-glow {
+  box-shadow: 0 0 120px rgba(255, 138, 61, 0.18);
 }
