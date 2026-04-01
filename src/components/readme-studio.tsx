@@ -7,10 +7,10 @@ import {
   Download,
   FileCode2,
   GitBranch,
+  GitPullRequest,
   LoaderCircle,
   Minus,
   Plus,
-  Save,
   SearchCode,
   Sparkles,
   Trash2,
@@ -20,6 +20,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { GlassModal } from "@/components/ui/glass-modal";
+import { GlassToastViewport, type GlassToastItem } from "@/components/ui/glass-toast";
 import { Input } from "@/components/ui/input";
 import { addHistoryItem, readHistory, type HistoryItem } from "@/lib/generation-history";
 import { createMarkdownDiff } from "@/lib/markdown-diff";
@@ -136,6 +138,13 @@ function createSavedDraftContext(draft: SavedDraft): RepoContext {
   };
 }
 
+type PendingAction =
+  | {
+      type: "delete-draft";
+      draft: SavedDraft;
+    }
+  | null;
+
 export function ReadmeStudio() {
   const [repoUrl, setRepoUrl] = useState("");
   const [mode, setMode] = useState<GenerateMode>("generate");
@@ -145,7 +154,6 @@ export function ReadmeStudio() {
     null,
   );
   const [sections, setSections] = useState<ReadmeSection[]>([]);
-  const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [isGenerating, startGenerating] = useTransition();
   const [history, setHistory] = useState<HistoryItem[]>(() => readHistory());
@@ -153,10 +161,9 @@ export function ReadmeStudio() {
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [savedDrafts, setSavedDrafts] = useState<SavedDraft[]>([]);
   const [isLoadingDrafts, setIsLoadingDrafts] = useState(false);
-  const [isSavingDraft, setIsSavingDraft] = useState(false);
-  const [draftNotice, setDraftNotice] = useState<{ type: "success" | "error"; message: string } | null>(
-    null,
-  );
+  const [isCreatingPr, setIsCreatingPr] = useState(false);
+  const [toasts, setToasts] = useState<GlassToastItem[]>([]);
+  const [pendingAction, setPendingAction] = useState<PendingAction>(null);
 
   const markdown = useMemo(
     () => (sections.length ? joinMarkdown(sections) : DEFAULT_MARKDOWN),
@@ -165,6 +172,18 @@ export function ReadmeStudio() {
   const deferredMarkdown = useDeferredValue(markdown);
   const beforeMarkdown = context?.existingReadme ?? "";
   const diff = useMemo(() => createMarkdownDiff(beforeMarkdown, markdown), [beforeMarkdown, markdown]);
+
+  function dismissToast(id: string) {
+    setToasts((current) => current.filter((item) => item.id !== id));
+  }
+
+  function pushToast(toast: Omit<GlassToastItem, "id">) {
+    const id = crypto.randomUUID();
+    setToasts((current) => [...current, { id, ...toast }].slice(-4));
+    window.setTimeout(() => {
+      dismissToast(id);
+    }, 3600);
+  }
 
   useEffect(() => {
     const nextWorkspaceId = getWorkspaceId();
@@ -189,13 +208,22 @@ export function ReadmeStudio() {
 
         setSavedDrafts(payload.data.drafts);
       } catch (draftError) {
-        setDraftNotice({
-          type: "error",
-          message:
-            draftError instanceof Error
-              ? draftError.message
-              : "Failed to load saved drafts.",
-        });
+        const id = crypto.randomUUID();
+        setToasts((current) => [
+          ...current,
+          {
+            id,
+            tone: "error" as const,
+            title: "Could not load saved drafts",
+            description:
+              draftError instanceof Error
+                ? draftError.message
+                : "Failed to load saved drafts.",
+          },
+        ].slice(-4));
+        window.setTimeout(() => {
+          setToasts((current) => current.filter((item) => item.id !== id));
+        }, 3600);
       } finally {
         setIsLoadingDrafts(false);
       }
@@ -257,11 +285,13 @@ export function ReadmeStudio() {
   }) {
     const payload = buildDraftPayload(options);
     if (!payload) {
+      pushToast({
+        tone: "info",
+        title: "Nothing to save yet",
+        description: "Generate or improve a README before saving a draft.",
+      });
       return null;
     }
-
-    setIsSavingDraft(true);
-    setDraftNotice(null);
 
     try {
       const response = await fetch("/api/drafts", {
@@ -276,20 +306,20 @@ export function ReadmeStudio() {
       }
 
       upsertSavedDraft(result.data.draft);
-      setDraftNotice({
-        type: "success",
-        message: options?.successMessage ?? "Draft saved to your workspace.",
+      pushToast({
+        tone: "success",
+        title: options?.successMessage ?? "Draft saved",
+        description: "The latest README version is now stored in this workspace.",
       });
       return result.data.draft;
     } catch (draftError) {
-      setDraftNotice({
-        type: "error",
-        message:
+      pushToast({
+        tone: "error",
+        title: "Could not save draft",
+        description:
           draftError instanceof Error ? draftError.message : "Failed to save the draft.",
       });
       return null;
-    } finally {
-      setIsSavingDraft(false);
     }
   }
 
@@ -297,8 +327,6 @@ export function ReadmeStudio() {
     if (!workspaceId) {
       return;
     }
-
-    setDraftNotice(null);
 
     try {
       const response = await fetch(
@@ -324,7 +352,8 @@ export function ReadmeStudio() {
         },
       ]);
       setScore({
-        before: draft.beforeOverallScore != null
+        before:
+          draft.beforeOverallScore != null
           ? {
               overall: draft.beforeOverallScore,
               items: [],
@@ -338,15 +367,16 @@ export function ReadmeStudio() {
         },
       });
       setPreviewTab(draft.existingReadme ? "diff" : "rendered");
-      setError("");
-      setDraftNotice({
-        type: "success",
-        message: "Saved draft loaded.",
+      pushToast({
+        tone: "success",
+        title: "Draft loaded",
+        description: `${draft.repoName} is back in the editor.`,
       });
     } catch (draftError) {
-      setDraftNotice({
-        type: "error",
-        message:
+      pushToast({
+        tone: "error",
+        title: "Could not load draft",
+        description:
           draftError instanceof Error ? draftError.message : "Failed to load the saved draft.",
       });
     }
@@ -356,8 +386,6 @@ export function ReadmeStudio() {
     if (!workspaceId) {
       return;
     }
-
-    setDraftNotice(null);
 
     try {
       const response = await fetch(
@@ -373,22 +401,22 @@ export function ReadmeStudio() {
       }
 
       setSavedDrafts((current) => current.filter((draft) => draft.id !== draftId));
-      setDraftNotice({
-        type: "success",
-        message: "Saved draft deleted.",
+      pushToast({
+        tone: "success",
+        title: "Draft deleted",
+        description: "The saved workspace draft was removed.",
       });
     } catch (draftError) {
-      setDraftNotice({
-        type: "error",
-        message:
+      pushToast({
+        tone: "error",
+        title: "Could not delete draft",
+        description:
           draftError instanceof Error ? draftError.message : "Failed to delete the saved draft.",
       });
     }
   }
 
   function handleGenerate() {
-    setError("");
-
     startGenerating(async () => {
       try {
         const response = await fetch("/api/generate", {
@@ -418,27 +446,52 @@ export function ReadmeStudio() {
             createdAt: new Date().toISOString(),
           }),
         );
-        await persistDraft({
+        const saved = await persistDraft({
           repoUrlValue: data.context.repoUrl,
           modeValue: data.mode,
           contextValue: data.context,
           scoreValue: data.score,
           sectionsValue: data.sections,
           providerValue: data.provider,
-          successMessage: "README saved to your workspace.",
+          successMessage: "README generated and saved",
         });
+        if (!saved) {
+          pushToast({
+            tone: "success",
+            title: "README generated",
+            description: "The new README is ready in the preview panel.",
+          });
+        }
       } catch (requestError) {
-        setError(
-          requestError instanceof Error ? requestError.message : "Failed to generate README.",
-        );
+        pushToast({
+          tone: "error",
+          title: "Generation failed",
+          description:
+            requestError instanceof Error
+              ? requestError.message
+              : "Failed to generate README.",
+        });
       }
     });
   }
 
   async function handleCopy() {
-    await navigator.clipboard.writeText(markdown);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(markdown);
+      setCopied(true);
+      pushToast({
+        tone: "success",
+        title: "Markdown copied",
+        description: "The README markdown is ready to paste anywhere.",
+      });
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      pushToast({
+        tone: "error",
+        title: "Copy failed",
+        description: "The browser could not copy the markdown to your clipboard.",
+      });
+    }
   }
 
   function handleDownload() {
@@ -449,6 +502,60 @@ export function ReadmeStudio() {
     anchor.download = "README.md";
     anchor.click();
     URL.revokeObjectURL(objectUrl);
+    pushToast({
+      tone: "info",
+      title: "README downloaded",
+      description: "A fresh README.md file was exported from the preview.",
+    });
+  }
+
+  async function handleRaisePr() {
+    if (!context?.repoUrl || markdown === DEFAULT_MARKDOWN) {
+      pushToast({
+        tone: "info",
+        title: "Generate a README first",
+        description: "Raise PR is available after a real README draft is ready.",
+      });
+      return;
+    }
+
+    setIsCreatingPr(true);
+
+    try {
+      const response = await fetch("/api/pull-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repoUrl: context.repoUrl,
+          markdown,
+        }),
+      });
+      const payload = (await response.json()) as ApiResponse<{
+        pullRequest: { html_url: string; number: number };
+      }>;
+
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.ok ? "Failed to open pull request." : payload.error.message);
+      }
+
+      window.open(payload.data.pullRequest.html_url, "_blank", "noopener,noreferrer");
+      pushToast({
+        tone: "success",
+        title: `PR #${payload.data.pullRequest.number} created`,
+        description: "The pull request was opened in a new tab for review.",
+      });
+    } catch (prError) {
+      pushToast({
+        tone: "error",
+        title: "Could not raise PR",
+        description:
+          prError instanceof Error
+            ? prError.message
+            : "Pull request creation failed for this repository.",
+      });
+    } finally {
+      setIsCreatingPr(false);
+    }
   }
 
   return (
@@ -568,11 +675,6 @@ export function ReadmeStudio() {
               ))}
             </div>
 
-            {error ? (
-              <div className="mt-4 rounded-2xl border border-[rgba(255,106,26,0.24)] bg-[rgba(255,106,26,0.12)] px-4 py-3 text-sm text-[#ffb88c]">
-                {error}
-              </div>
-            ) : null}
           </div>
         </div>
 
@@ -586,40 +688,28 @@ export function ReadmeStudio() {
                 <Badge variant="accent">Score {score.after.overall}</Badge>
               ) : null}
               <Button
-                variant="secondary"
+                variant="default"
                 size="sm"
-                onClick={() => void persistDraft()}
-                disabled={isSavingDraft || markdown === DEFAULT_MARKDOWN}
+                onClick={() => void handleRaisePr()}
+                disabled={isCreatingPr || isGenerating || markdown === DEFAULT_MARKDOWN}
               >
-                {isSavingDraft ? (
+                {isCreatingPr ? (
                   <LoaderCircle className="h-4 w-4 animate-spin" />
                 ) : (
-                  <Save className="h-4 w-4" />
+                  <GitPullRequest className="h-4 w-4" />
                 )}
-                {isSavingDraft ? "Saving" : "Save draft"}
-              </Button>
-              <Button variant="secondary" size="sm" onClick={handleCopy}>
-                <Copy className="h-4 w-4" />
-                {copied ? "Copied" : "Copy"}
+                {isCreatingPr ? "Raising PR" : "Raise PR"}
               </Button>
               <Button variant="warm" size="sm" onClick={handleDownload}>
                 <Download className="h-4 w-4" />
                 Download
               </Button>
+              <Button variant="secondary" size="sm" onClick={handleCopy}>
+                <Copy className="h-4 w-4" />
+                {copied ? "Copied" : "Copy"}
+              </Button>
             </div>
           </div>
-
-          {draftNotice ? (
-            <div
-              className={`mb-4 rounded-2xl border px-4 py-3 text-sm ${
-                draftNotice.type === "success"
-                  ? "border-[rgba(255,138,61,0.24)] bg-[rgba(255,138,61,0.1)] text-[#ffd2b0]"
-                  : "border-[rgba(255,106,26,0.24)] bg-[rgba(255,106,26,0.12)] text-[#ffb88c]"
-              }`}
-            >
-              {draftNotice.message}
-            </div>
-          ) : null}
 
           <div className="preview-shell overflow-hidden rounded-[28px] border border-[var(--line)]">
             <div className="preview-toolbar flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
@@ -865,7 +955,7 @@ export function ReadmeStudio() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => void handleDeleteDraft(draft.id)}
+                        onClick={() => setPendingAction({ type: "delete-draft", draft })}
                       >
                         <Trash2 className="h-4 w-4" />
                         Delete
@@ -939,6 +1029,66 @@ export function ReadmeStudio() {
           <span className="handwritten-note text-xl">Documentation redefined.</span>
         </div>
       </footer>
+
+      <GlassModal
+        open={isGenerating}
+        dismissible={false}
+        title="Generating README"
+        description="Parsing the repository, scoring the current README, and building a cleaner markdown draft."
+      >
+        <div className="flex items-center gap-3 rounded-[22px] border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] px-4 py-4 text-sm text-[var(--ink-soft)]">
+          <LoaderCircle className="h-5 w-5 animate-spin text-[var(--accent)]" />
+          Working through the repo context and formatting the output.
+        </div>
+      </GlassModal>
+
+      <GlassModal
+        open={isCreatingPr}
+        dismissible={false}
+        title="Raising pull request"
+        description="Preparing the README branch and opening a pull request from the configured GitHub bot flow."
+      >
+        <div className="flex items-center gap-3 rounded-[22px] border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] px-4 py-4 text-sm text-[var(--ink-soft)]">
+          <LoaderCircle className="h-5 w-5 animate-spin text-[var(--accent)]" />
+          Creating the README update branch and submitting the pull request.
+        </div>
+      </GlassModal>
+
+      <GlassModal
+        open={pendingAction?.type === "delete-draft"}
+        title="Delete saved draft?"
+        description="This removes the draft from the shared workspace storage for this browser session."
+        onClose={() => setPendingAction(null)}
+        actions={
+          <>
+            <Button variant="ghost" onClick={() => setPendingAction(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="default"
+              onClick={() => {
+                if (pendingAction?.type !== "delete-draft") {
+                  return;
+                }
+
+                void handleDeleteDraft(pendingAction.draft.id);
+                setPendingAction(null);
+              }}
+            >
+              Delete draft
+            </Button>
+          </>
+        }
+      >
+        {pendingAction?.type === "delete-draft" ? (
+          <div className="rounded-[22px] border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] px-4 py-4 text-sm leading-6 text-[var(--ink-soft)]">
+            <p className="font-semibold text-[var(--ink-strong)]">{pendingAction.draft.repoName}</p>
+            <p className="mt-2">{pendingAction.draft.summary}</p>
+          </div>
+        ) : null}
+      </GlassModal>
+
+      <GlassToastViewport items={toasts} onDismiss={dismissToast} />
     </main>
   );
 }
