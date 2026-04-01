@@ -7,10 +7,10 @@ import {
   Download,
   FileCode2,
   GitBranch,
+  GitPullRequest,
   LoaderCircle,
   Minus,
   Plus,
-  Save,
   SearchCode,
   Sparkles,
   Trash2,
@@ -161,7 +161,7 @@ export function ReadmeStudio() {
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [savedDrafts, setSavedDrafts] = useState<SavedDraft[]>([]);
   const [isLoadingDrafts, setIsLoadingDrafts] = useState(false);
-  const [isSavingDraft, setIsSavingDraft] = useState(false);
+  const [isCreatingPr, setIsCreatingPr] = useState(false);
   const [toasts, setToasts] = useState<GlassToastItem[]>([]);
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
 
@@ -293,8 +293,6 @@ export function ReadmeStudio() {
       return null;
     }
 
-    setIsSavingDraft(true);
-
     try {
       const response = await fetch("/api/drafts", {
         method: "POST",
@@ -322,8 +320,6 @@ export function ReadmeStudio() {
           draftError instanceof Error ? draftError.message : "Failed to save the draft.",
       });
       return null;
-    } finally {
-      setIsSavingDraft(false);
     }
   }
 
@@ -513,6 +509,55 @@ export function ReadmeStudio() {
     });
   }
 
+  async function handleRaisePr() {
+    if (!context?.repoUrl || markdown === DEFAULT_MARKDOWN) {
+      pushToast({
+        tone: "info",
+        title: "Generate a README first",
+        description: "Raise PR is available after a real README draft is ready.",
+      });
+      return;
+    }
+
+    setIsCreatingPr(true);
+
+    try {
+      const response = await fetch("/api/pull-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repoUrl: context.repoUrl,
+          markdown,
+        }),
+      });
+      const payload = (await response.json()) as ApiResponse<{
+        pullRequest: { html_url: string; number: number };
+      }>;
+
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.ok ? "Failed to open pull request." : payload.error.message);
+      }
+
+      window.open(payload.data.pullRequest.html_url, "_blank", "noopener,noreferrer");
+      pushToast({
+        tone: "success",
+        title: `PR #${payload.data.pullRequest.number} created`,
+        description: "The pull request was opened in a new tab for review.",
+      });
+    } catch (prError) {
+      pushToast({
+        tone: "error",
+        title: "Could not raise PR",
+        description:
+          prError instanceof Error
+            ? prError.message
+            : "Pull request creation failed for this repository.",
+      });
+    } finally {
+      setIsCreatingPr(false);
+    }
+  }
+
   return (
     <main className="min-h-screen">
       <header className="sticky top-0 z-30 border-b border-[var(--line)] bg-[rgba(8,8,11,0.92)] backdrop-blur">
@@ -643,25 +688,25 @@ export function ReadmeStudio() {
                 <Badge variant="accent">Score {score.after.overall}</Badge>
               ) : null}
               <Button
-                variant="secondary"
+                variant="default"
                 size="sm"
-                onClick={() => void persistDraft()}
-                disabled={isSavingDraft || markdown === DEFAULT_MARKDOWN}
+                onClick={() => void handleRaisePr()}
+                disabled={isCreatingPr || isGenerating || markdown === DEFAULT_MARKDOWN}
               >
-                {isSavingDraft ? (
+                {isCreatingPr ? (
                   <LoaderCircle className="h-4 w-4 animate-spin" />
                 ) : (
-                  <Save className="h-4 w-4" />
+                  <GitPullRequest className="h-4 w-4" />
                 )}
-                {isSavingDraft ? "Saving" : "Save draft"}
-              </Button>
-              <Button variant="secondary" size="sm" onClick={handleCopy}>
-                <Copy className="h-4 w-4" />
-                {copied ? "Copied" : "Copy"}
+                {isCreatingPr ? "Raising PR" : "Raise PR"}
               </Button>
               <Button variant="warm" size="sm" onClick={handleDownload}>
                 <Download className="h-4 w-4" />
                 Download
+              </Button>
+              <Button variant="secondary" size="sm" onClick={handleCopy}>
+                <Copy className="h-4 w-4" />
+                {copied ? "Copied" : "Copy"}
               </Button>
             </div>
           </div>
@@ -994,6 +1039,18 @@ export function ReadmeStudio() {
         <div className="flex items-center gap-3 rounded-[22px] border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] px-4 py-4 text-sm text-[var(--ink-soft)]">
           <LoaderCircle className="h-5 w-5 animate-spin text-[var(--accent)]" />
           Working through the repo context and formatting the output.
+        </div>
+      </GlassModal>
+
+      <GlassModal
+        open={isCreatingPr}
+        dismissible={false}
+        title="Raising pull request"
+        description="Preparing the README branch and opening a pull request from the configured GitHub bot flow."
+      >
+        <div className="flex items-center gap-3 rounded-[22px] border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] px-4 py-4 text-sm text-[var(--ink-soft)]">
+          <LoaderCircle className="h-5 w-5 animate-spin text-[var(--accent)]" />
+          Creating the README update branch and submitting the pull request.
         </div>
       </GlassModal>
 
