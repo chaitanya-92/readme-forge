@@ -44,18 +44,21 @@ const FEATURES = [
   {
     icon: SearchCode,
     title: "Repo-aware parsing",
+    note: "real files",
     description:
       "Scans actual config files, scripts, workflows, and structure instead of relying only on metadata.",
   },
   {
     icon: FileCode2,
     title: "Fix existing README",
+    note: "keep the good parts",
     description:
       "Improves the README already in the repository and keeps the strong parts instead of replacing everything.",
   },
   {
     icon: WandSparkles,
     title: "Score and rewrite",
+    note: "clean it up",
     description:
       "Highlights weak sections, shows suggestions, and lets you regenerate only the parts that need work.",
   },
@@ -494,7 +497,8 @@ export function ReadmeStudio() {
           </h1>
 
           <p className="mx-auto mt-8 max-w-3xl text-xl leading-9 text-[var(--ink-soft)]">
-            Transform your repository into a beautifully structured, production-ready
+            Transform your repository into a beautifully structured,{" "}
+            <span className="handwritten-note text-2xl md:text-3xl">production-ready</span>{" "}
             document. Skip the boilerplate and let AI craft your README.
           </p>
 
@@ -575,7 +579,7 @@ export function ReadmeStudio() {
         <section id="preview" className="mx-auto mt-24 max-w-5xl">
           <div className="mb-4 flex items-center justify-between">
             <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[var(--ink-faint)]">
-              Live Preview
+              Live <span className="handwritten-note text-lg normal-case tracking-normal">preview</span>
             </p>
             <div className="flex items-center gap-2">
               {score ? (
@@ -741,7 +745,8 @@ export function ReadmeStudio() {
 
         <section id="how-it-works" className="mx-auto mt-24 max-w-6xl text-center">
           <h2 className="text-4xl font-semibold tracking-[-0.05em] text-[var(--ink-strong)] md:text-5xl">
-            Everything you need to <span className="text-[var(--accent)]">stand out</span>
+            Everything you need to{" "}
+            <span className="handwritten-accent ml-2 text-5xl md:text-6xl">stand out</span>
           </h2>
           <p className="mx-auto mt-4 max-w-2xl text-lg text-[var(--ink-soft)]">
             Save hours of manual documentation with repo-aware generation and cleaner markdown output.
@@ -760,6 +765,7 @@ export function ReadmeStudio() {
                   <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
                     <Icon className="h-5 w-5" />
                   </div>
+                  <p className="handwritten-note mb-2 text-2xl">{feature.note}</p>
                   <CardTitle className="text-3xl font-semibold text-[var(--ink-strong)]">
                     {feature.title}
                   </CardTitle>
@@ -804,7 +810,7 @@ export function ReadmeStudio() {
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[var(--ink-faint)]">
-                  Saved Drafts
+                  Saved <span className="handwritten-note text-lg normal-case tracking-normal">drafts</span>
                 </p>
                 <p className="mt-2 text-sm text-[var(--ink-soft)]">
                   Server-backed drafts for this workspace.
@@ -880,7 +886,10 @@ export function ReadmeStudio() {
           <section className="mx-auto mt-18 max-w-6xl">
             <div className="mb-4 flex items-center justify-between">
               <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[var(--ink-faint)]">
-                Recent Generations
+                Recent{" "}
+                <span className="handwritten-note text-lg normal-case tracking-normal">
+                  generations
+                </span>
               </p>
               <p className="text-sm text-[var(--ink-soft)]">
                 Stored locally in this browser
@@ -927,7 +936,7 @@ export function ReadmeStudio() {
             <span>Twitter</span>
             <span>GitHub</span>
           </div>
-          <span>Documentation redefined.</span>
+          <span className="handwritten-note text-xl">Documentation redefined.</span>
         </div>
       </footer>
     </main>

@@ -132,3 +132,32 @@ a {
 .hero-glow {
   box-shadow: 0 0 120px rgba(255, 138, 61, 0.18);
 }
+
+.handwritten,
+.handwritten-accent,
+.handwritten-note {
+  display: inline-block;
+  font-family: "Marker Felt", "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive;
+  font-style: normal;
+  line-height: 0.95;
+  color: var(--accent);
+  text-shadow: 0 10px 30px rgba(255, 138, 61, 0.16);
+}
+
+.handwritten {
+  transform: rotate(-2.5deg);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.handwritten-accent {
+  transform: rotate(-2deg);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.handwritten-note {
+  transform: rotate(-1.75deg);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
