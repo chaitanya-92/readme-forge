@@ -17,7 +17,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import type { GenerateMode, GenerateReadmeResponse, ReadmeSection, RepoContext } from "@/lib/types";
+import { addHistoryItem, readHistory, type HistoryItem } from "@/lib/generation-history";
+import type {
+  ApiResponse,
+  GenerateMode,
+  GenerateReadmeResponse,
+  ReadmeSection,
+  RepoContext,
+} from "@/lib/types";
 
 const EXAMPLES = [
   "https://github.com/vercel/next.js",
@@ -71,6 +78,7 @@ export function ReadmeStudio() {
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [isGenerating, startGenerating] = useTransition();
+  const [history, setHistory] = useState<HistoryItem[]>(() => readHistory());
 
   const markdown = useMemo(
     () => (sections.length ? joinMarkdown(sections) : DEFAULT_MARKDOWN),
@@ -89,15 +97,25 @@ export function ReadmeStudio() {
           body: JSON.stringify({ repoUrl, mode }),
         });
 
-        const data = (await response.json()) as GenerateReadmeResponse | { error: string };
+        const payload = (await response.json()) as ApiResponse<GenerateReadmeResponse>;
 
-        if (!response.ok || "error" in data) {
-          throw new Error("error" in data ? data.error : "Generation failed.");
+        if (!response.ok || !payload.ok) {
+          throw new Error(payload.ok ? "Generation failed." : payload.error.message);
         }
 
+        const data = payload.data;
         setContext(data.context);
         setSections(data.sections);
         setProvider(data.provider);
+        setHistory(
+          addHistoryItem({
+            id: `${Date.now()}`,
+            repoUrl: data.context.repoUrl,
+            mode,
+            overallScore: data.score.after.overall,
+            createdAt: new Date().toISOString(),
+          }),
+        );
       } catch (requestError) {
         setError(
           requestError instanceof Error ? requestError.message : "Failed to generate README.",
@@ -340,6 +358,42 @@ export function ReadmeStudio() {
                   {mode === "generate" ? "Fresh generation" : "README repair"}
                 </p>
               </div>
+            </div>
+          </section>
+        ) : null}
+
+        {history.length ? (
+          <section className="mx-auto mt-18 max-w-6xl">
+            <div className="mb-4 flex items-center justify-between">
+              <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[var(--ink-faint)]">
+                Recent Generations
+              </p>
+              <p className="text-sm text-[var(--ink-soft)]">
+                Stored locally in this browser
+              </p>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+              {history.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setRepoUrl(item.repoUrl);
+                    setMode(item.mode);
+                  }}
+                  className="surface-hover rounded-[22px] border border-[var(--line)] bg-[var(--paper)] p-4 text-left"
+                >
+                  <p className="truncate text-sm font-semibold text-[var(--ink-strong)]">
+                    {item.repoUrl.replace("https://github.com/", "")}
+                  </p>
+                  <p className="mt-2 text-xs uppercase tracking-[0.15em] text-[var(--ink-faint)]">
+                    {item.mode === "generate" ? "Generated" : "Improved"}
+                  </p>
+                  <p className="mt-3 text-2xl font-semibold text-[var(--accent)]">
+                    {item.overallScore}
+                  </p>
+                </button>
+              ))}
             </div>
           </section>
         ) : null}

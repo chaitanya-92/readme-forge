@@ -1,34 +1,42 @@
-import { buildRepoContext } from "@/lib/github";
+import { ApiError, assertString, getClientIp, jsonError, jsonOk, parseJson } from "@/lib/api";
 import { regenerateSection } from "@/lib/readme-generator";
 import { ReadmeSectionId } from "@/lib/types";
+import { enforceRateLimit } from "@/lib/rate-limit";
+import { withTimeout } from "@/lib/request-timeout";
+import { getRepoContext } from "@/lib/service";
+
+export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as {
+    enforceRateLimit(`regenerate:${getClientIp(request)}`, {
+      limit: 40,
+      windowMs: 1000 * 60 * 10,
+    });
+
+    const body = await parseJson<{
       repoUrl?: string;
       sectionId?: ReadmeSectionId;
-    };
+    }>(request);
 
-    if (!body.repoUrl || !body.sectionId) {
-      return Response.json(
-        { error: "Repository URL and section ID are required." },
-        { status: 400 },
-      );
+    const repoUrl = assertString(body.repoUrl, {
+      field: "repoUrl",
+      min: 10,
+      max: 300,
+    });
+
+    if (!body.sectionId) {
+      throw new ApiError(400, "INVALID_SECTION", "sectionId is required.");
     }
 
-    const context = await buildRepoContext(body.repoUrl);
-    const section = await regenerateSection(context, body.sectionId);
-
-    return Response.json({ section });
-  } catch (error) {
-    return Response.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Failed to regenerate the requested section.",
-      },
-      { status: 500 },
+    const section = await withTimeout(
+      getRepoContext(repoUrl).then((context) => regenerateSection(context, body.sectionId!)),
+      15_000,
+      "Section regeneration timed out for this repository.",
     );
+
+    return jsonOk({ section });
+  } catch (error) {
+    return jsonError(error);
   }
 }
