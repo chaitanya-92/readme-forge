@@ -137,27 +137,28 @@ a {
 .handwritten-accent,
 .handwritten-note {
   display: inline-block;
-  font-family: "Marker Felt", "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive;
+  font-family: var(--font-handwritten), cursive;
+  font-optical-sizing: auto;
   font-style: normal;
   line-height: 0.95;
   color: var(--accent);
-  text-shadow: 0 10px 30px rgba(255, 138, 61, 0.16);
+  text-shadow: 0 8px 24px rgba(255, 138, 61, 0.14);
 }
 
 .handwritten {
-  transform: rotate(-2.5deg);
+  transform: rotate(-1.5deg);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.handwritten-accent {
+  transform: rotate(-1.25deg);
   font-weight: 700;
   letter-spacing: 0.01em;
 }
 
-.handwritten-accent {
-  transform: rotate(-2deg);
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-
 .handwritten-note {
-  transform: rotate(-1.75deg);
+  transform: rotate(-1deg);
   font-weight: 600;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.01em;
 }
