@@ -21,11 +21,11 @@ export async function POST(request: Request) {
       max: 200_000,
     });
 
-    if (!process.env.GITHUB_TOKEN) {
+    if (!process.env.GITHUB_BOT_TOKEN || !process.env.GITHUB_BOT_OWNER) {
       throw new ApiError(
         503,
-        "MISSING_GITHUB_TOKEN",
-        "Pull request export is not configured on this deployment yet.",
+        "MISSING_GITHUB_BOT_CONFIG",
+        "Bot PR export is not configured on this deployment yet.",
       );
     }
 
