@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useMemo, useState, useTransition } from "react";
+import { useDeferredValue, useEffect, useMemo, useState, useTransition } from "react";
 import ReactMarkdown from "react-markdown";
 import {
   Copy,
@@ -10,8 +10,10 @@ import {
   LoaderCircle,
   Minus,
   Plus,
+  Save,
   SearchCode,
   Sparkles,
+  Trash2,
   WandSparkles,
 } from "lucide-react";
 
@@ -21,6 +23,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { addHistoryItem, readHistory, type HistoryItem } from "@/lib/generation-history";
 import { createMarkdownDiff } from "@/lib/markdown-diff";
+import { getWorkspaceId } from "@/lib/workspace";
 import type {
   ApiResponse,
   GenerateMode,
@@ -28,6 +31,7 @@ import type {
   ReadmeScore,
   ReadmeSection,
   RepoContext,
+  SavedDraft,
 } from "@/lib/types";
 
 const EXAMPLES = [
@@ -73,6 +77,62 @@ function joinMarkdown(sections: ReadmeSection[]) {
   return sections.map((section) => section.markdown.trim()).join("\n\n");
 }
 
+function fallbackRepoName(repoUrl: string) {
+  return repoUrl.replace(/^https?:\/\/github\.com\//, "").replace(/\/$/, "") || "Saved README";
+}
+
+function summarizeDraft(sections: ReadmeSection[], markdown: string) {
+  const sectionSummary = sections.find((section) => section.summary.trim())?.summary.trim();
+  if (sectionSummary) {
+    return sectionSummary.slice(0, 180);
+  }
+
+  const heading = markdown
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line.startsWith("# "));
+
+  if (heading) {
+    return heading.replace(/^#\s+/, "").slice(0, 180);
+  }
+
+  return markdown.replace(/\s+/g, " ").trim().slice(0, 180) || "Saved README draft";
+}
+
+function createSavedDraftContext(draft: SavedDraft): RepoContext {
+  const fullName = draft.repoName || fallbackRepoName(draft.repoUrl);
+  const [owner = "saved", name = "readme"] = fullName.split("/");
+
+  return {
+    repoUrl: draft.repoUrl,
+    owner,
+    name,
+    fullName,
+    description: draft.summary,
+    homepage: null,
+    stars: 0,
+    forks: 0,
+    openIssues: 0,
+    defaultBranch: "main",
+    license: null,
+    topics: [],
+    languages: [],
+    tree: [],
+    topLevelDirectories: [],
+    existingReadme: draft.existingReadme ?? null,
+    packageFiles: {},
+    packageManager: "unknown",
+    installCommand: "Not detected",
+    devCommand: "Not detected",
+    testCommand: null,
+    scripts: {},
+    frameworks: draft.frameworks ?? [],
+    deploymentHints: [],
+    featureHints: [],
+    repoSignals: [],
+  };
+}
+
 export function ReadmeStudio() {
   const [repoUrl, setRepoUrl] = useState("");
   const [mode, setMode] = useState<GenerateMode>("generate");
@@ -87,6 +147,13 @@ export function ReadmeStudio() {
   const [isGenerating, startGenerating] = useTransition();
   const [history, setHistory] = useState<HistoryItem[]>(() => readHistory());
   const [previewTab, setPreviewTab] = useState<"rendered" | "markdown" | "diff">("rendered");
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [savedDrafts, setSavedDrafts] = useState<SavedDraft[]>([]);
+  const [isLoadingDrafts, setIsLoadingDrafts] = useState(false);
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
+  const [draftNotice, setDraftNotice] = useState<{ type: "success" | "error"; message: string } | null>(
+    null,
+  );
 
   const markdown = useMemo(
     () => (sections.length ? joinMarkdown(sections) : DEFAULT_MARKDOWN),
@@ -95,6 +162,226 @@ export function ReadmeStudio() {
   const deferredMarkdown = useDeferredValue(markdown);
   const beforeMarkdown = context?.existingReadme ?? "";
   const diff = useMemo(() => createMarkdownDiff(beforeMarkdown, markdown), [beforeMarkdown, markdown]);
+
+  useEffect(() => {
+    const nextWorkspaceId = getWorkspaceId();
+    setWorkspaceId(nextWorkspaceId);
+
+    if (!nextWorkspaceId) {
+      return;
+    }
+
+    setIsLoadingDrafts(true);
+
+    void (async () => {
+      try {
+        const response = await fetch(
+          `/api/drafts?workspaceId=${encodeURIComponent(nextWorkspaceId)}`,
+        );
+        const payload = (await response.json()) as ApiResponse<{ drafts: SavedDraft[] }>;
+
+        if (!response.ok || !payload.ok) {
+          throw new Error(payload.ok ? "Failed to load drafts." : payload.error.message);
+        }
+
+        setSavedDrafts(payload.data.drafts);
+      } catch (draftError) {
+        setDraftNotice({
+          type: "error",
+          message:
+            draftError instanceof Error
+              ? draftError.message
+              : "Failed to load saved drafts.",
+        });
+      } finally {
+        setIsLoadingDrafts(false);
+      }
+    })();
+  }, []);
+
+  function buildDraftPayload(options?: {
+    modeValue?: GenerateMode;
+    repoUrlValue?: string;
+    contextValue?: RepoContext | null;
+    scoreValue?: { before: ReadmeScore | null; after: ReadmeScore } | null;
+    sectionsValue?: ReadmeSection[];
+    providerValue?: GenerateReadmeResponse["provider"];
+  }) {
+    const repoUrlValue = (options?.repoUrlValue ?? repoUrl).trim();
+    const modeValue = options?.modeValue ?? mode;
+    const contextValue = options?.contextValue ?? context;
+    const scoreValue = options?.scoreValue ?? score;
+    const sectionsValue = options?.sectionsValue ?? sections;
+    const providerValue = options?.providerValue ?? provider;
+    const nextMarkdown = sectionsValue.length ? joinMarkdown(sectionsValue) : markdown;
+
+    if (!workspaceId || !repoUrlValue || !nextMarkdown.trim() || nextMarkdown === DEFAULT_MARKDOWN) {
+      return null;
+    }
+
+    return {
+      id: savedDrafts.find((draft) => draft.repoUrl === repoUrlValue && draft.mode === modeValue)?.id,
+      workspaceId,
+      repoUrl: repoUrlValue,
+      repoName: contextValue?.fullName ?? fallbackRepoName(repoUrlValue),
+      mode: modeValue,
+      markdown: nextMarkdown,
+      summary: summarizeDraft(sectionsValue, nextMarkdown),
+      overallScore: scoreValue?.after.overall ?? 0,
+      beforeOverallScore: scoreValue?.before?.overall ?? null,
+      provider: providerValue,
+      existingReadme: contextValue?.existingReadme ?? null,
+      frameworks: contextValue?.frameworks ?? [],
+    } satisfies Partial<SavedDraft>;
+  }
+
+  function upsertSavedDraft(nextDraft: SavedDraft) {
+    setSavedDrafts((current) =>
+      [nextDraft, ...current.filter((draft) => draft.id !== nextDraft.id)]
+        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+        .slice(0, 12),
+    );
+  }
+
+  async function persistDraft(options?: {
+    modeValue?: GenerateMode;
+    repoUrlValue?: string;
+    contextValue?: RepoContext | null;
+    scoreValue?: { before: ReadmeScore | null; after: ReadmeScore } | null;
+    sectionsValue?: ReadmeSection[];
+    providerValue?: GenerateReadmeResponse["provider"];
+    successMessage?: string;
+  }) {
+    const payload = buildDraftPayload(options);
+    if (!payload) {
+      return null;
+    }
+
+    setIsSavingDraft(true);
+    setDraftNotice(null);
+
+    try {
+      const response = await fetch("/api/drafts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = (await response.json()) as ApiResponse<{ draft: SavedDraft }>;
+
+      if (!response.ok || !result.ok) {
+        throw new Error(result.ok ? "Failed to save draft." : result.error.message);
+      }
+
+      upsertSavedDraft(result.data.draft);
+      setDraftNotice({
+        type: "success",
+        message: options?.successMessage ?? "Draft saved to your workspace.",
+      });
+      return result.data.draft;
+    } catch (draftError) {
+      setDraftNotice({
+        type: "error",
+        message:
+          draftError instanceof Error ? draftError.message : "Failed to save the draft.",
+      });
+      return null;
+    } finally {
+      setIsSavingDraft(false);
+    }
+  }
+
+  async function handleLoadDraft(draftId: string) {
+    if (!workspaceId) {
+      return;
+    }
+
+    setDraftNotice(null);
+
+    try {
+      const response = await fetch(
+        `/api/drafts/${draftId}?workspaceId=${encodeURIComponent(workspaceId)}`,
+      );
+      const payload = (await response.json()) as ApiResponse<{ draft: SavedDraft }>;
+
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.ok ? "Failed to load draft." : payload.error.message);
+      }
+
+      const draft = payload.data.draft;
+      setRepoUrl(draft.repoUrl);
+      setMode(draft.mode);
+      setProvider(draft.provider ?? "deterministic");
+      setContext(createSavedDraftContext(draft));
+      setSections([
+        {
+          id: "overview",
+          title: "Saved README",
+          markdown: draft.markdown,
+          summary: draft.summary,
+        },
+      ]);
+      setScore({
+        before: draft.beforeOverallScore != null
+          ? {
+              overall: draft.beforeOverallScore,
+              items: [],
+              suggestions: [],
+            }
+          : null,
+        after: {
+          overall: draft.overallScore,
+          items: [],
+          suggestions: [],
+        },
+      });
+      setPreviewTab(draft.existingReadme ? "diff" : "rendered");
+      setError("");
+      setDraftNotice({
+        type: "success",
+        message: "Saved draft loaded.",
+      });
+    } catch (draftError) {
+      setDraftNotice({
+        type: "error",
+        message:
+          draftError instanceof Error ? draftError.message : "Failed to load the saved draft.",
+      });
+    }
+  }
+
+  async function handleDeleteDraft(draftId: string) {
+    if (!workspaceId) {
+      return;
+    }
+
+    setDraftNotice(null);
+
+    try {
+      const response = await fetch(
+        `/api/drafts/${draftId}?workspaceId=${encodeURIComponent(workspaceId)}`,
+        {
+          method: "DELETE",
+        },
+      );
+      const payload = (await response.json()) as ApiResponse<{ deleted: boolean }>;
+
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.ok ? "Failed to delete draft." : payload.error.message);
+      }
+
+      setSavedDrafts((current) => current.filter((draft) => draft.id !== draftId));
+      setDraftNotice({
+        type: "success",
+        message: "Saved draft deleted.",
+      });
+    } catch (draftError) {
+      setDraftNotice({
+        type: "error",
+        message:
+          draftError instanceof Error ? draftError.message : "Failed to delete the saved draft.",
+      });
+    }
+  }
 
   function handleGenerate() {
     setError("");
@@ -128,6 +415,15 @@ export function ReadmeStudio() {
             createdAt: new Date().toISOString(),
           }),
         );
+        await persistDraft({
+          repoUrlValue: data.context.repoUrl,
+          modeValue: data.mode,
+          contextValue: data.context,
+          scoreValue: data.score,
+          sectionsValue: data.sections,
+          providerValue: data.provider,
+          successMessage: "README saved to your workspace.",
+        });
       } catch (requestError) {
         setError(
           requestError instanceof Error ? requestError.message : "Failed to generate README.",
@@ -285,6 +581,19 @@ export function ReadmeStudio() {
               {score ? (
                 <Badge variant="accent">Score {score.after.overall}</Badge>
               ) : null}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void persistDraft()}
+                disabled={isSavingDraft || markdown === DEFAULT_MARKDOWN}
+              >
+                {isSavingDraft ? (
+                  <LoaderCircle className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Save className="h-4 w-4" />
+                )}
+                {isSavingDraft ? "Saving" : "Save draft"}
+              </Button>
               <Button variant="secondary" size="sm" onClick={handleCopy}>
                 <Copy className="h-4 w-4" />
                 {copied ? "Copied" : "Copy"}
@@ -295,6 +604,18 @@ export function ReadmeStudio() {
               </Button>
             </div>
           </div>
+
+          {draftNotice ? (
+            <div
+              className={`mb-4 rounded-2xl border px-4 py-3 text-sm ${
+                draftNotice.type === "success"
+                  ? "border-[rgba(255,138,61,0.24)] bg-[rgba(255,138,61,0.1)] text-[#ffd2b0]"
+                  : "border-[rgba(255,106,26,0.24)] bg-[rgba(255,106,26,0.12)] text-[#ffb88c]"
+              }`}
+            >
+              {draftNotice.message}
+            </div>
+          ) : null}
 
           <div className="preview-shell overflow-hidden rounded-[28px] border border-[var(--line)]">
             <div className="preview-toolbar flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
@@ -475,6 +796,83 @@ export function ReadmeStudio() {
                 </p>
               </div>
             </div>
+          </section>
+        ) : null}
+
+        {workspaceId ? (
+          <section className="mx-auto mt-18 max-w-6xl">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[var(--ink-faint)]">
+                  Saved Drafts
+                </p>
+                <p className="mt-2 text-sm text-[var(--ink-soft)]">
+                  Server-backed drafts for this workspace.
+                </p>
+              </div>
+              {isLoadingDrafts ? (
+                <div className="flex items-center gap-2 text-sm text-[var(--ink-soft)]">
+                  <LoaderCircle className="h-4 w-4 animate-spin" />
+                  Syncing drafts
+                </div>
+              ) : null}
+            </div>
+
+            {savedDrafts.length ? (
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {savedDrafts.map((draft) => (
+                  <div
+                    key={draft.id}
+                    className="surface-hover rounded-[22px] border border-[var(--line)] bg-[var(--paper)] p-4"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="truncate text-sm font-semibold text-[var(--ink-strong)]">
+                          {draft.repoName}
+                        </p>
+                        <p className="mt-2 text-xs uppercase tracking-[0.15em] text-[var(--ink-faint)]">
+                          {draft.mode === "generate" ? "Generated" : "Improved"}
+                        </p>
+                      </div>
+                      <p className="text-2xl font-semibold text-[var(--accent)]">
+                        {draft.overallScore}
+                      </p>
+                    </div>
+                    <p className="mt-4 line-clamp-2 text-sm leading-6 text-[var(--ink-soft)]">
+                      {draft.summary}
+                    </p>
+                    <p className="mt-4 text-xs text-[var(--ink-faint)]">
+                      Updated{" "}
+                      {new Date(draft.updatedAt).toLocaleString(undefined, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      })}
+                    </p>
+                    <div className="mt-4 flex items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void handleLoadDraft(draft.id)}
+                      >
+                        Load
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handleDeleteDraft(draft.id)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : !isLoadingDrafts ? (
+              <div className="rounded-[24px] border border-dashed border-[var(--line)] px-5 py-10 text-center text-sm text-[var(--ink-soft)]">
+                Generate a README or save the current preview to create your first persistent draft.
+              </div>
+            ) : null}
           </section>
         ) : null}
 

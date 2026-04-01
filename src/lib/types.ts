@@ -111,3 +111,20 @@ export interface ApiFailure {
 }
 
 export type ApiResponse<T> = ApiSuccess<T> | ApiFailure;
+
+export interface SavedDraft {
+  id: string;
+  workspaceId: string;
+  repoUrl: string;
+  repoName: string;
+  mode: GenerateMode;
+  markdown: string;
+  summary: string;
+  overallScore: number;
+  beforeOverallScore?: number | null;
+  provider?: "deterministic" | "gemini";
+  existingReadme?: string | null;
+  frameworks?: string[];
+  createdAt: string;
+  updatedAt: string;
+}
